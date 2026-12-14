@@ -1316,23 +1316,34 @@ async function callCloudLLM(env, selectedModel, systemPrompt, messages, mediaDat
       ? [{ role: "system", content: systemPrompt }, ...mappedMessages]
       : mappedMessages;
 
-    const sendOpenRouter = async (targetModel) => {
-      const requestBody = {
-        model: targetModel,
-        messages: apiMessages,
-      };
-      const maxOut = parseInt(env.MAX_OUTPUT_TOKENS || "", 10);
-      if (Number.isFinite(maxOut) && maxOut > 0) requestBody.max_tokens = maxOut;
+    const sendOpenRouter = async (targetModel, overrideMaxTokens = null) => {
+      const defaultMaxOut = parseInt(env.MAX_OUTPUT_TOKENS || "4096", 10);
+      const maxTokens = overrideMaxTokens || (Number.isFinite(defaultMaxOut) && defaultMaxOut > 0 ? defaultMaxOut : 4096);
 
       const { data } = await safeFetchJson(
         "https://openrouter.ai/api/v1/chat/completions",
         {
           method: "POST",
           headers: { Authorization: `Bearer ${env.OPENROUTER_API_KEY.trim()}`, "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
+          body: JSON.stringify({
+            model: targetModel,
+            messages: apiMessages,
+            max_tokens: maxTokens,
+          }),
         },
         `OpenRouter (${targetModel})`
       );
+
+      const errMsg = data.error?.message || "";
+      const affordMatch = errMsg.match(/can only afford\s+(\d+)/i);
+      if (affordMatch && !overrideMaxTokens) {
+        const affordableTotal = parseInt(affordMatch[1], 10);
+        const estInput = apiMessages.reduce((sum, m) => sum + estimateTokens(typeof m.content === "string" ? m.content : JSON.stringify(m.content)), 0);
+        const safeMax = affordableTotal - estInput - 300;
+        if (safeMax >= 512) {
+          return sendOpenRouter(targetModel, safeMax);
+        }
+      }
       const choice = data.choices?.[0];
       const content = choice?.message?.content;
       if (!content || !content.trim()) {
@@ -1398,6 +1409,32 @@ async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = n
   return callCloudLLM(env, cleanModel, systemPrompt, messages, mediaData);
 }
 
+async function getCfEmbedding(env, text) {
+  if (!env?.AI || !text) return null;
+  try {
+    const res = await env.AI.run("@cf/baai/bge-m3", { text: [text.slice(0, 3500)] });
+    const vec = res?.data?.[0];
+    if (!Array.isArray(vec) || vec.length === 0) return null;
+    return vec.map((v) => Math.round(v * 1e5) / 1e5);
+  } catch {
+    return null;
+  }
+}
+
+function cosineSimilarity(vecA, vecB) {
+  if (!Array.isArray(vecA) || !Array.isArray(vecB) || vecA.length !== vecB.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < vecA.length; i++) {
+    dot += vecA[i] * vecB[i];
+    normA += vecA[i] * vecA[i];
+    normB += vecB[i] * vecB[i];
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom > 0 ? dot / denom : 0;
+}
+
 async function appendAutoRagChunk(env, chatId, evictedMessages) {
   if (!env.CHAT_KV || !evictedMessages || evictedMessages.length === 0) return;
   const key = `auto_rag:${chatId}`;
@@ -1414,10 +1451,12 @@ async function appendAutoRagChunk(env, chatId, evictedMessages) {
     .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${m.content}`)
     .join("\n")
     .slice(0, 3500);
+  const embedding = await getCfEmbedding(env, textBlock);
   chunks.push({
     dateStr: nowInfo.dateStr,
     timeStr: nowInfo.timeStr,
     text: textBlock,
+    ...(embedding ? { embedding } : {}),
   });
   await env.CHAT_KV.put(key, JSON.stringify(chunks.slice(-AUTO_RAG_MAX_CHUNKS)), {
     expirationTtl: 2592000,
@@ -1640,14 +1679,15 @@ function extractQueryStems(queryText) {
 async function searchArchiveRag(env, chatId, queryText) {
   if (!env.CHAT_KV || !queryText) return "";
   const stems = extractQueryStems(queryText);
-  if (stems.length === 0) return "";
+  const queryVec = env.AI && queryText.trim().length >= 4 ? await getCfEmbedding(env, queryText) : null;
+  if (stems.length === 0 && !queryVec) return "";
 
-  const hits = [];
+  const candidates = [];
 
-  // 1. Поиск по ручным /saves
+  // 1. Поиск по ручным /saves (лексический)
   const idx = await getSavesIndex(env, chatId);
   const recentSlots = idx.slice(-12).reverse();
-  if (recentSlots.length > 0) {
+  if (recentSlots.length > 0 && stems.length > 0) {
     const snapshots = await Promise.all(
       recentSlots.map(async (meta) => {
         const raw = await env.CHAT_KV.get(`save:${chatId}:${meta.id}`);
@@ -1662,23 +1702,29 @@ async function searchArchiveRag(env, chatId, queryText) {
         .filter(Boolean)
         .join("\n");
       const lowCorpus = corpus.toLowerCase();
-      let score = 0;
+      let lexScore = 0;
       for (const st of stems) {
-        if (lowTitle.includes(st)) score += 3;
-        if (lowCorpus.includes(st)) score += 2;
+        if (lowTitle.includes(st)) lexScore += 3;
+        if (lowCorpus.includes(st)) lexScore += 2;
       }
-      if (score > 0) {
+      if (lexScore > 0) {
         const matchingLines = (snap.history || [])
           .filter((m) => stems.some((st) => m.content.toLowerCase().includes(st)))
           .slice(-4)
           .map((m) => m.content.slice(0, 220));
         const excerpt = matchingLines.length > 0 ? matchingLines.join(" | ") : (snap.summary || "").slice(0, 350);
-        hits.push({ score, header: `[Снимок /save от ${snap.dateStr} ${snap.timeStr} — «${snap.title}»]`, excerpt });
+        candidates.push({
+          header: `[Снимок /save от ${snap.dateStr} ${snap.timeStr} — «${snap.title}»]`,
+          excerpt,
+          lexScore,
+          vecScore: 0,
+          rrfScore: 0,
+        });
       }
     }
   }
 
-  // 2. Поиск по автоматическому скользящему архиву (auto_rag)
+  // 2. Гибридный поиск по автоматическому архиву (auto_rag: векторы + слова)
   try {
     const rawAuto = await env.CHAT_KV.get(`auto_rag:${chatId}`);
     if (rawAuto) {
@@ -1686,26 +1732,58 @@ async function searchArchiveRag(env, chatId, queryText) {
       if (Array.isArray(autoChunks)) {
         for (const chunk of autoChunks) {
           const lowText = (chunk.text || "").toLowerCase();
-          let score = 0;
+          let lexScore = 0;
           for (const st of stems) {
-            if (lowText.includes(st)) score += 2;
+            if (lowText.includes(st)) lexScore += 2;
           }
-          if (score > 0) {
-            const lines = (chunk.text || "")
-              .split("\n")
-              .filter((line) => stems.some((st) => line.toLowerCase().includes(st)))
-              .slice(-4)
-              .map((line) => line.slice(0, 240));
-            const excerpt = lines.length > 0 ? lines.join(" | ") : (chunk.text || "").slice(0, 350);
-            hits.push({ score, header: `[История от ${chunk.dateStr} ${chunk.timeStr}]`, excerpt });
+          let vecScore = 0;
+          if (queryVec && Array.isArray(chunk.embedding)) {
+            const sim = cosineSimilarity(queryVec, chunk.embedding);
+            if (sim >= 0.38) vecScore = sim;
+          }
+          if (lexScore > 0 || vecScore > 0) {
+            const lines = stems.length > 0
+              ? (chunk.text || "")
+                  .split("\n")
+                  .filter((line) => stems.some((st) => line.toLowerCase().includes(st)))
+                  .slice(-4)
+                  .map((line) => line.slice(0, 240))
+              : [];
+            const excerpt = lines.length > 0 ? lines.join(" | ") : (chunk.text || "").slice(0, 1000);
+            candidates.push({
+              header: `[История от ${chunk.dateStr} ${chunk.timeStr}]`,
+              excerpt,
+              fullText: (chunk.text || "").slice(0, 1800),
+              lexScore,
+              vecScore,
+              rrfScore: 0,
+            });
           }
         }
       }
     }
   } catch {}
 
-  hits.sort((a, b) => b.score - a.score);
-  return hits.slice(0, 3).map((h) => `${h.header}: ${h.excerpt}`).join("\n\n");
+  if (candidates.length === 0) return "";
+
+  // 3. Слияние рангов Reciprocal Rank Fusion (RRF)
+  const rrfK = 60;
+  [...candidates]
+    .filter((c) => c.lexScore > 0)
+    .sort((a, b) => b.lexScore - a.lexScore)
+    .forEach((item, rank) => {
+      item.rrfScore += 1 / (rrfK + rank + 1);
+    });
+
+  [...candidates]
+    .filter((c) => c.vecScore > 0)
+    .sort((a, b) => b.vecScore - a.vecScore)
+    .forEach((item, rank) => {
+      item.rrfScore += 1 / (rrfK + rank + 1);
+    });
+
+  candidates.sort((a, b) => b.rrfScore - a.rrfScore);
+  return candidates.slice(0, 3).map((h) => `${h.header}: ${h.excerpt}`).join("\n\n");
 }
 
 async function applySelfModifications(env, chatId, rawReply, currentSkills, currentNames) {
@@ -2865,7 +2943,7 @@ async function handleUpdate(update, env) {
       shouldAutoWebSearch(queryText, usesGoogleGrounding),
       replyText || prevUserMsg
     );
-    if (!isRawMode && env.CHAT_KV && extractQueryStems(queryText).length > 0) {
+    if (!isRawMode && env.CHAT_KV && (extractQueryStems(queryText).length > 0 || (env.AI && queryText.trim().length >= 4))) {
       ragContext = await searchArchiveRag(env, chatId, queryText);
     }
   }
