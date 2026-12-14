@@ -1,0 +1,26 @@
+name = "neko-worker"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# Per-chat memory storage. Create the namespace first:
+#   wrangler kv namespace create CHAT_KV
+# then paste the returned id below.
+kv_namespaces = [
+  { binding = "CHAT_KV", id = "PASTE_YOUR_KV_NAMESPACE_ID_HERE" }
+]
+
+[vars]
+BOT_USERNAME = "your_bot_username"   # without @ — used to detect mentions and replies
+# MODEL = "gemma-4-31b-it"           # optional global default model
+# SYSTEM_PROMPT = "..."              # optional global default character prompt
+
+# Secrets are never stored in this file. Set them with:
+#   wrangler secret put BOT_TOKEN
+#   wrangler secret put GEMINI_API_KEY       # Google AI Studio (AIza... / AQ....)
+#   wrangler secret put OPENROUTER_API_KEY   # fallback provider
+#
+# Deploy:
+#   wrangler deploy
+#
+# Then point Telegram at the worker:
+#   https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://<worker>.<subdomain>.workers.dev
