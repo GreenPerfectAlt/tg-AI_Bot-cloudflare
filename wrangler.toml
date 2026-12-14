@@ -9,15 +9,25 @@ kv_namespaces = [
   { binding = "CHAT_KV", id = "PASTE_YOUR_KV_NAMESPACE_ID_HERE" }
 ]
 
+# Optional nightly auto-backup of active chats
+# [triggers]
+# crons = ["0 0 * * *"]
+
 [vars]
 BOT_USERNAME = "your_bot_username"   # without @ — used to detect mentions and replies
+TOKEN_BUDGET = "24000"               # default active context window in tokens (overridable via /budget)
 # MODEL = "gemma-4-31b-it"           # optional global default model
 # SYSTEM_PROMPT = "..."              # optional global default character prompt
+# AUDIO_MODEL = ""                   # optional model for voice/audio messages
+# VIDEO_MODEL = ""                   # optional model for video/GIF messages
+# LOCAL_API_URL = ""                 # optional OpenAI-compatible tunnel URL for local: models
+# LOCAL_MODEL = ""                   # optional model name for local:default
 
 # Secrets are never stored in this file. Set them with:
 #   wrangler secret put BOT_TOKEN
 #   wrangler secret put GEMINI_API_KEY       # Google AI Studio (AIza... / AQ....)
 #   wrangler secret put OPENROUTER_API_KEY   # fallback provider
+#   wrangler secret put TAVILY_API_KEY       # optional web search API key
 #
 # Deploy:
 #   wrangler deploy
