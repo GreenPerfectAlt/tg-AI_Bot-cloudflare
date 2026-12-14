@@ -1,13 +1,34 @@
+/**
+ * Telegram character bot — Cloudflare Worker. Single file, zero dependencies.
+ *
+ * Features:
+ *  - Per-chat isolated memory (history, model, prompt, skills, names) in Workers KV
+ *  - LLM-based consolidation of evicted history into a long-term summary
+ *  - Self-editing: the model can persist skills / rewrite its own prompt via inline tags
+ *  - Multimodal input: photos, image documents, voice, audio, video, video notes
+ *  - Name triggers + probabilistic autonomous participation in groups
+ *  - Dual provider: Google AI Studio direct, OpenRouter as fallback
+ *
+ * Bindings: CHAT_KV (KV namespace)
+ * Secrets:  BOT_TOKEN, GEMINI_API_KEY and/or OPENROUTER_API_KEY
+ * Vars:     BOT_USERNAME, MODEL (optional), SYSTEM_PROMPT (optional)
+ *
+ * User-facing strings and prompts are intentionally Russian (the character speaks Russian).
+ */
+
+// ─── Configuration ───────────────────────────────────────────────────────────
+
 const DEFAULT_GEMINI_MODEL = "gemma-4-31b-it";
 const DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free";
 
-const ACTIVE_TOKEN_BUDGET = 240000;
-const SUMMARY_MAX_CHARS = 3000;
-const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
+const ACTIVE_TOKEN_BUDGET = 240000;        // soft cap of the live context window per chat
+const SUMMARY_MAX_CHARS = 3000;            // hard cap of the consolidated long-term summary
+const MAX_MEDIA_BYTES = 15 * 1024 * 1024;  // Bot API getFile refuses downloads over 20 MB
 const LLM_TIMEOUT_MS = 25000;
-const AUTO_COOLDOWN_MS = 45000;
+const AUTO_COOLDOWN_MS = 45000;            // minimum gap between autonomous group replies
 const MAX_SKILLS_PER_CHAT = 25;
 
+// Models offered as inline buttons in /model.
 const PRESET_MODELS = [
   { label: "Gemma 4 31B (Google AI Studio)", id: "gemma-4-31b-it" },
   { label: "Gemma 4 26B MoE (Google AI Studio)", id: "gemma-4-26b-a4b-it" },
@@ -18,6 +39,7 @@ const PRESET_MODELS = [
   { label: "OpenRouter Free (Автовыбор)", id: "openrouter/free" },
 ];
 
+// Default /help text. Overridable per chat via /sethelp, hideable with /sethelp off.
 const DEFAULT_HELP_TEXT = `Мои возможности и команды (настраиваются отдельно для каждого чата и ЛС):
 
 • Изолированная память (до 240 000 токенов на чат) — у ЛС и каждой группы своя история, модель, промпт и навыки.
@@ -36,15 +58,21 @@ const DEFAULT_HELP_TEXT = `Мои возможности и команды (на
 • /model — выбрать модель кнопкой или задать вручную.
 • /memory — показать активный API, модель, имена, навыки, режим /auto и заполнение памяти.`;
 
+// ─── Utilities ───────────────────────────────────────────────────────────────
+
+// AI Studio keys start with AIza (legacy) or AQ. (current format).
 function hasValidGoogleKey(env) {
   return Boolean(env.GEMINI_API_KEY && /^(AIza|AQ\.)/.test(env.GEMINI_API_KEY.trim()));
 }
 
+// Rough token estimate (~2.8 chars per token for mixed Cyrillic/Latin text).
 function estimateTokens(text) {
   if (!text) return 0;
   return Math.ceil(text.length / 2.8);
 }
 
+// Split history into the newest messages that fit the budget and the rest (to be consolidated).
+// Always keeps at least the last message, even if it alone exceeds the budget.
 function fitHistoryToBudget(history, budgetTokens) {
   let used = 0;
   let cutIndex = history.length;
@@ -65,6 +93,7 @@ function fitHistoryToBudget(history, budgetTokens) {
   };
 }
 
+// Chunked conversion to avoid call-stack overflow on large files.
 function arrayBufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
   const chunkSize = 0x8000;
@@ -75,6 +104,7 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
+// Detect the first supported media attachment and return its download metadata.
 function extractMediaInfo(message) {
   if (!message) return null;
 
@@ -142,6 +172,8 @@ function extractMediaInfo(message) {
   return null;
 }
 
+// Flatten a user message into one history string: media tag, reply context, sender prefix.
+// Media-only messages get a synthetic instruction so the model knows what to do with them.
 function buildUserHistoryEntry(msg, cleanText, ownMedia, replyMedia, isPrivate) {
   const senderName = msg.from?.first_name || msg.from?.username || "User";
   const replyContent = msg.reply_to_message?.text || msg.reply_to_message?.caption;
@@ -172,6 +204,9 @@ function buildUserHistoryEntry(msg, cleanText, ownMedia, replyMedia, isPrivate) 
   return isPrivate ? entryBody : `[${senderName}]: ${entryBody}`;
 }
 
+// ─── HTTP helpers ────────────────────────────────────────────────────────────
+
+// fetch() with an AbortController-based timeout.
 async function fetchWithTimeout(url, options, timeoutMs = LLM_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -187,6 +222,7 @@ async function fetchWithTimeout(url, options, timeoutMs = LLM_TIMEOUT_MS) {
   }
 }
 
+// fetch + JSON parse with a readable error when a provider returns non-JSON (HTML gateway pages etc).
 async function safeFetchJson(url, options, label) {
   const res = await fetchWithTimeout(url, options);
   const rawText = await res.text();
@@ -199,6 +235,7 @@ async function safeFetchJson(url, options, label) {
   return { res, data };
 }
 
+// Resolve file_id -> file_path via getFile, then download and base64-encode the payload.
 async function downloadTelegramMedia(env, mediaInfo) {
   if (!mediaInfo) return null;
   if (mediaInfo.fileSize && mediaInfo.fileSize > MAX_MEDIA_BYTES) {
@@ -231,7 +268,11 @@ async function downloadTelegramMedia(env, mediaInfo) {
   };
 }
 
+// ─── Worker entry point ──────────────────────────────────────────────────────
+
 export default {
+  // Ack Telegram immediately with 200 OK and process the update in the background,
+  // so slow LLM calls never trigger Telegram webhook retries.
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
       return new Response("Worker is active");
@@ -252,6 +293,8 @@ export default {
   },
 };
 
+// ─── Telegram API ────────────────────────────────────────────────────────────
+
 async function tgApi(env, method, payload) {
   const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
     method: "POST",
@@ -261,6 +304,7 @@ async function tgApi(env, method, payload) {
   return res.json();
 }
 
+// Send text in <=4000-char chunks. If replying fails (target message deleted), retry without the reply.
 async function tgSendSafe(env, chatId, text, replyToMessageId = null, extra = {}) {
   const safeText = text && text.trim() ? text : "(Модель вернула пустой ответ)";
   for (let i = 0; i < safeText.length; i += 4000) {
@@ -281,6 +325,10 @@ async function tgSendSafe(env, chatId, text, replyToMessageId = null, extra = {}
   }
 }
 
+// ─── LLM routing ─────────────────────────────────────────────────────────────
+
+// Bare gemini-*/gemma-* ids go straight to AI Studio when a valid key exists.
+// OpenRouter-style ids (vendor/model or :free suffix) always go through OpenRouter.
 function shouldUseGoogleDirect(env, modelId) {
   if (!hasValidGoogleKey(env)) return false;
   const clean = modelId.trim();
@@ -288,12 +336,15 @@ function shouldUseGoogleDirect(env, modelId) {
   return /^(gemini|gemma)-/i.test(clean);
 }
 
+// Provider-agnostic LLM call: maps history + optional media into each API's format.
 async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = null) {
   const cleanModel = selectedModel.trim();
 
+  // --- Google AI Studio (generateContent) ---
   if (shouldUseGoogleDirect(env, cleanModel)) {
     const contents = messages.map((m, idx) => {
       const parts = [{ text: m.content }];
+      // Attach media to the last turn only.
       if (idx === messages.length - 1 && mediaData) {
         parts.push({
           inlineData: {
@@ -336,14 +387,18 @@ async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = n
     return content;
   }
 
+  // --- OpenRouter (chat/completions) ---
   if (env.OPENROUTER_API_KEY) {
     let orModel = cleanModel;
+    // Normalize bare Google ids into OpenRouter ids; prefer the free tier where it exists.
     if (!orModel.includes("/") && /^(gemini|gemma)-/i.test(orModel)) {
       orModel = /^gemma-4-(31b|26b-a4b)-it$/i.test(orModel)
         ? `google/${orModel}:free`
         : `google/${orModel}`;
     }
 
+    // Legacy workaround: older Gemma builds and the free auto-router reject the system role,
+    // so the instruction is inlined into the first user turn. Gemma 4 supports system natively.
     const supportsSystemRole = !/(gemma|openrouter\/free)/i.test(orModel);
     const firstUserIdx = messages.findIndex((m) => m.role === "user");
 
@@ -433,6 +488,10 @@ async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = n
   throw new Error("Не задан GEMINI_API_KEY (AQ. или AIza...) или OPENROUTER_API_KEY.");
 }
 
+// ─── Memory ──────────────────────────────────────────────────────────────────
+
+// Merge evicted messages into the long-term summary using the same LLM.
+// On failure the trimmed history is still persisted, so the chat keeps working.
 async function compressEvictedHistory(env, chatId, selectedModel, oldSummary, evictedMessages, activeMessages) {
   if (!env.CHAT_KV || evictedMessages.length === 0) return;
 
@@ -450,10 +509,10 @@ async function compressEvictedHistory(env, chatId, selectedModel, oldSummary, ev
       { role: "user", content: userPayload },
     ]);
     await env.CHAT_KV.put(`summary:${chatId}`, newSummary.slice(0, SUMMARY_MAX_CHARS), {
-      expirationTtl: 2592000,
+      expirationTtl: 2592000, // 30 days
     });
     await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(activeMessages), {
-      expirationTtl: 604800,
+      expirationTtl: 604800, // 7 days
     });
   } catch {
     await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(activeMessages), {
@@ -462,6 +521,9 @@ async function compressEvictedHistory(env, chatId, selectedModel, oldSummary, ev
   }
 }
 
+// ─── Triggers & skills ───────────────────────────────────────────────────────
+
+// Clamp the /auto percentage to 0..100.
 function parseAutoChance(rawVal) {
   if (!rawVal) return 0;
   const num = parseInt(rawVal, 10);
@@ -469,6 +531,7 @@ function parseAutoChance(rawVal) {
   return Math.min(100, Math.max(0, num));
 }
 
+// Split comma/semicolon/newline-separated aliases; lowercase, minimum length 2.
 function parseTriggerNames(rawVal) {
   if (!rawVal) return [];
   return rawVal
@@ -477,6 +540,7 @@ function parseTriggerNames(rawVal) {
     .filter((s) => s.length >= 2);
 }
 
+// Whole-word match so "неко" doesn't fire inside "некогда".
 function matchesTriggerName(text, names) {
   if (!text || names.length === 0) return false;
   const low = text.toLowerCase();
@@ -486,6 +550,7 @@ function matchesTriggerName(text, names) {
   });
 }
 
+// Per-chat /help override; the sentinel "__OFF__" hides it from /help and the system context.
 async function getHelpText(env, chatId) {
   if (!env.CHAT_KV) return DEFAULT_HELP_TEXT;
   const custom = await env.CHAT_KV.get(`help:${chatId}`);
@@ -505,6 +570,7 @@ async function getChatSkills(env, chatId) {
   }
 }
 
+// Skills live as a per-chat JSON array, capped at MAX_SKILLS_PER_CHAT (oldest dropped).
 async function saveChatSkills(env, chatId, skills) {
   if (!env.CHAT_KV) return;
   const trimmed = skills.slice(-MAX_SKILLS_PER_CHAT);
@@ -515,20 +581,22 @@ async function saveChatSkills(env, chatId, skills) {
   }
 }
 
+// Numbered skills block injected into the system prompt.
 function formatSkillsBlock(skills) {
   if (!skills || skills.length === 0) return "";
   return skills.map((s, i) => `${i + 1}. [${s.name}]: ${s.rule}`).join("\n");
 }
 
-// Разбирает и исполняет теги самоизменения из ответа модели:
-// [ADD_SKILL: имя | правило], [DEL_SKILL: имя], [SET_PROMPT: текст], [ADD_NAME: имя]
+// Parse and execute self-edit tags emitted by the model, then strip them from the reply:
+// [ADD_SKILL: name | rule], [DEL_SKILL: name], [SET_PROMPT: text], [ADD_NAME: alias].
+// A short footer is appended so the chat can see what actually changed.
 async function applySelfModifications(env, chatId, rawReply, currentSkills, currentNames) {
   let cleaned = rawReply;
   const notes = [];
   let skills = [...currentSkills];
   let skillsChanged = false;
 
-  // [ADD_SKILL: name | rule]
+  // [ADD_SKILL: name | rule] — upsert by case-insensitive name
   cleaned = cleaned.replace(/\[ADD_SKILL:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]/gi, (_, name, rule) => {
     const cleanName = name.trim().slice(0, 60);
     const cleanRule = rule.trim().slice(0, 800);
@@ -561,7 +629,7 @@ async function applySelfModifications(env, chatId, rawReply, currentSkills, curr
     await saveChatSkills(env, chatId, skills);
   }
 
-  // [SET_PROMPT: new prompt]
+  // [SET_PROMPT: new prompt] — last occurrence wins
   const promptMatches = [...cleaned.matchAll(/\[SET_PROMPT:\s*([\s\S]+?)\s*\]/gi)];
   if (promptMatches.length > 0 && env.CHAT_KV) {
     const lastPrompt = promptMatches[promptMatches.length - 1][1].trim();
@@ -572,7 +640,7 @@ async function applySelfModifications(env, chatId, rawReply, currentSkills, curr
     cleaned = cleaned.replace(/\[SET_PROMPT:\s*[\s\S]+?\s*\]/gi, "");
   }
 
-  // [ADD_NAME: alias]
+  // [ADD_NAME: alias] — merged into the existing trigger list
   const nameMatches = [...cleaned.matchAll(/\[ADD_NAME:\s*([^\]]+?)\s*\]/gi)];
   if (nameMatches.length > 0 && env.CHAT_KV) {
     const updatedNames = new Set(currentNames);
@@ -595,7 +663,11 @@ async function applySelfModifications(env, chatId, rawReply, currentSkills, curr
   return cleaned;
 }
 
+// ─── Update router ───────────────────────────────────────────────────────────
+
+// Main flow: inline callbacks -> edited messages -> commands -> normal conversation.
 async function handleUpdate(update, env) {
+  // Inline keyboard: model selection
   if (update.callback_query) {
     const cq = update.callback_query;
     const data = cq.data || "";
@@ -627,6 +699,7 @@ async function handleUpdate(update, env) {
     return;
   }
 
+  // Edited messages: patch the stored history entry in place instead of appending a duplicate
   if (update.edited_message && env.CHAT_KV) {
     const edited = update.edited_message;
     const rawEdited = edited.text || edited.caption || "";
@@ -681,12 +754,14 @@ async function handleUpdate(update, env) {
   const googleReady = hasValidGoogleKey(env);
   const defaultModel = googleReady ? DEFAULT_GEMINI_MODEL : DEFAULT_OPENROUTER_MODEL;
 
+  // Command parsing: /cmd or /cmd@botname followed by free-form args
   const cmdMatch = cleanText.match(/^\/([a-z0-9_!]+)(?:@([a-z0-9_]+))?(?:\s+([\s\S]*))?$/i);
   if (cmdMatch) {
     const cmd = cmdMatch[1].toLowerCase();
     const targetBot = (cmdMatch[2] || "").toLowerCase();
     const arg = (cmdMatch[3] || "").trim();
 
+    // Ignore commands addressed to a different bot in the same group
     if (!targetBot || !botUser || targetBot === botUser) {
       if (cmd === "help" || cmd === "start") {
         const helpText = await getHelpText(env, chatId);
@@ -895,6 +970,7 @@ async function handleUpdate(update, env) {
         return;
       }
 
+      // Forget a specific message (via reply) or the last user/assistant pair
       if (cmd === "undo" || cmd === "forget" || cmd === "del") {
         if (!env.CHAT_KV) {
           await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id);
@@ -1003,6 +1079,7 @@ async function handleUpdate(update, env) {
         return;
       }
 
+      // /prompt replaces the character prompt; /reprompt also wipes memory
       if (cmd === "prompt" || cmd === "promt" || cmd === "prompt!" || cmd === "reprompt") {
         if (!env.CHAT_KV) {
           await tgSendSafe(env, chatId, "Не привязана KV-база CHAT_KV.", msg.message_id);
@@ -1052,6 +1129,7 @@ async function handleUpdate(update, env) {
         return;
       }
 
+      // /model with an argument also accepts trailing text, answered right away with the new model
       if (cmd === "model") {
         const currentModel =
           (env.CHAT_KV && (await env.CHAT_KV.get(`model:${chatId}`))) ||
@@ -1095,6 +1173,9 @@ async function handleUpdate(update, env) {
     }
   }
 
+  // ── Conversation flow ──
+
+  // Load per-chat state. Group-only settings are skipped in private chats.
   let history = [];
   let longTermSummary = "";
   let autoChance = 0;
@@ -1132,6 +1213,7 @@ async function handleUpdate(update, env) {
     env.MODEL ||
     defaultModel;
 
+  // Reply decision: direct call (private / mention / reply / name) or an autonomous dice roll.
   const isCalledByName = !isPrivate && matchesTriggerName(cleanText, triggerNames);
   const isDirectCall = isPrivate || isMentioned || isReplyToBot || isCalledByName;
   let isAutonomousTrigger = false;
@@ -1144,6 +1226,7 @@ async function handleUpdate(update, env) {
       now - lastAutoTs >= AUTO_COOLDOWN_MS &&
       Math.random() * 100 < autoChance;
 
+    // Not replying: still remember the message so the context stays complete.
     if (!canAutoReact) {
       const { active, evicted } = fitHistoryToBudget(history, ACTIVE_TOKEN_BUDGET);
       if (evicted.length > 0) {
@@ -1163,6 +1246,7 @@ async function handleUpdate(update, env) {
     await tgApi(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
   }
 
+  // Assemble the system prompt: base character + skills + self-edit tools + help + summary.
   const basePrompt =
     (env.CHAT_KV && (await env.CHAT_KV.get(`prompt:${chatId}`))) ||
     env.SYSTEM_PROMPT ||
@@ -1181,6 +1265,7 @@ async function handleUpdate(update, env) {
 Используй теги только при явном запросе или договорённости поменять правила/характер.]`
       : "";
 
+  // In autonomous mode the model may decline to speak by returning [SKIP].
   const autonomousRule = isAutonomousTrigger
     ? "[Режим свободного участия в групповом чате: тебя НЕ вызывали напрямую. Посмотри на последнее сообщение в контексте переписки. Если тебе действительно есть что добавить по теме, поддержать разговор или удачно пошутить в своём стиле — напиши живой, уместный ответ. Если твоя реплика сейчас лишняя, не по теме или люди просто перекидываются бытовыми фразами между собой — ответь строго одним словом: [SKIP]]"
     : "";
@@ -1205,6 +1290,7 @@ async function handleUpdate(update, env) {
   let isError = false;
 
   try {
+    // Media is downloaded only on direct calls to save bandwidth and latency.
     const targetMedia = isDirectCall ? (ownMedia || replyMedia) : null;
     const mediaData = targetMedia ? await downloadTelegramMedia(env, targetMedia) : null;
     replyText = await callLLM(env, selectedModel, fullSystemPrompt, cleanMessagesForApi, mediaData);
@@ -1213,6 +1299,7 @@ async function handleUpdate(update, env) {
     replyText = `Ошибка ${err.message}`;
   }
 
+  // Autonomous mode: stay silent on errors or an explicit [SKIP].
   if (isAutonomousTrigger && (isError || /\[SKIP\]/i.test(replyText.trim()))) {
     const { active } = fitHistoryToBudget(history, ACTIVE_TOKEN_BUDGET);
     if (env.CHAT_KV) {
@@ -1235,6 +1322,7 @@ async function handleUpdate(update, env) {
 
   await tgSendSafe(env, chatId, replyText, msg.message_id);
 
+  // Persist the assistant turn, then consolidate whatever fell out of the budget.
   if (!isError) {
     history.push({ role: "assistant", content: replyText });
     const { active, evicted } = fitHistoryToBudget(history, ACTIVE_TOKEN_BUDGET);
