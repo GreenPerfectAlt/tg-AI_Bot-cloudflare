@@ -1,34 +1,153 @@
-const DEFAULT_GEMINI_MODEL = "gemma-4-31b-it";
-const DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free";
-const DEFAULT_ACTIVE_TOKEN_BUDGET = 24000;
-const DEFAULT_MAX_OUTPUT_TOKENS = 2048;
-const AUTO_RAG_MAX_CHUNKS = 35;
-const SUMMARY_MAX_CHARS = 3000;
-const DEFAULT_MAX_MEDIA_MB = 15;
-const MAX_WEB_TEXT_CHARS = 12000;
-const MAX_DOC_CHARS = 20000;
-const LLM_TIMEOUT_MS = 25000;
-const LOCAL_TIMEOUT_MS = 10000;
-const AUTO_COOLDOWN_MS = 45000;
-const MAX_SKILLS_PER_CHAT = 25;
-const MAX_SAVES_PER_CHAT = 20;
-const MAX_ROSTER_SIZE = 60;
-const TIMEZONE = "Europe/Moscow";
+// ─── КОНФИГУРАЦИЯ: все настраиваемые параметры в одном месте ─────────────────
+const CONFIG = {
+  // Модели по умолчанию
+  DEFAULT_MODEL_GOOGLE: "gemma-4-31b-it",
+  DEFAULT_MODEL_OPENROUTER: "google/gemma-4-31b-it:free",
+  DEFAULT_AUDIO_MODEL_GOOGLE: "gemini-3.8-flash",
+  DEFAULT_AUDIO_MODEL_OPENROUTER: "google/gemini-2.5-flash",
 
-// Дедуп апдейтов в памяти изолята: Telegram ретраит вебхук при таймауте,
-// Set гасит повторную обработку того же update_id бесплатно (без KV-записей).
+  // Токены и бюджеты
+  ACTIVE_TOKEN_BUDGET: 24000,        // дефолтный бюджет окна (можно переопределить /budget)
+  MAX_OUTPUT_TOKENS: 2048,            // дефолтный лимит длины ответа (/maxtokens)
+  MIN_OUTPUT_TOKENS: 64,              // минимум для /maxtokens
+  MAX_OUTPUT_TOKENS_LIMIT: 32000,     // максимум для /maxtokens
+  MIN_BUDGET: 2000,                   // минимум для /budget
+  MAX_BUDGET: 500000,                 // максимум для /budget
+  TOKENS_PER_CHAR_RATIO: 2.8,         // эвристика: символов на токен
+  SERVICE_TOKENS_PER_MSG: 6,          // накладные токены на сообщение
+
+  // Авто-ретрай OpenRouter при нехватке баланса
+  AFFORD_RETRY_MIN_TOKENS: 512,       // минимум токенов для ретрая
+  AFFORD_RETRY_BUFFER: 300,          // буфер безопасности при пересчёте
+
+  // Память и хранение
+  SUMMARY_MAX_CHARS: 3000,            // макс. символов в сжатой сводке
+  COMPRESS_PROMPT_MAX_CHARS: 2000,    // макс. символов для промпта компрессора
+  MAX_SKILLS_PER_CHAT: 25,            // макс. навыков на чат
+  MAX_SAVES_PER_CHAT: 20,             // макс. ручных снимков на чат
+  MAX_ROSTER_SIZE: 60,                // макс. участников в ростере
+  ROSTER_DISPLAY_LIMIT: 15,           // сколько показывать в /who
+  AUTO_RAG_MAX_CHUNKS: 35,            // макс. блоков холодной истории
+  RAG_RECENT_SLOTS: 12,               // сколько последних снимков искать
+  RAG_EXCERPT_SNIPPET: 220,           // символов на сниппет из истории
+  RAG_AUTO_EXCERPT_LINE: 240,         // символов на строку из авто-RAG
+  RAG_AUTO_EXCERPT_FULL: 1000,        // макс. символов полного фрагмента
+  RAG_SUMMARY_EXCERPT: 350,           // символов из сводки при отсутствии строк
+  RAG_VEC_THRESHOLD: 0.38,            // порог косинусного сходства
+  RAG_RRF_K: 60,                      // константа Reciprocal Rank Fusion
+  RAG_MAX_RESULTS: 3,                 // макс. результатов RAG
+  RAG_MIN_WORD_LEN: 4,                // мин. длина слова для стемминга
+  RAG_MAX_STEMS: 14,                  // макс. стемов в запросе
+  RAG_MAX_EXPANDED_TOKENS: 18,        // макс. расширенных токенов
+  COMPACT_RETRY_MIN_MESSAGES: 4,      // мин. сообщений для compact-ретрая
+  COMPACT_RETRY_KEEP: 4,              // сколько сообщений оставить при compact
+
+  // TTL (секунды)
+  TTL_HISTORY: 604800,                // 7 дней — живая история
+  TTL_SUMMARY: 2592000,              // 30 дней — сжатая сводка
+  TTL_AUTO_RAG: 2592000,             // 30 дней — холодный RAG
+  TTL_LAST_AUTO: 86400,              // 1 день — метка авторежима
+  TTL_RAW_HISTORY: 86400,            // 1 день — сырая история
+  TTL_ACTIVE_DAY: 172800,            // 2 дня — список активных чатов
+  TTL_MUTE_PERM: 315360000,          // ~10 лет — перманентный мут
+  TTL_PENDING: 300,                  // 5 минут — ожидание ввода
+  TTL_AUTOBACKUP_FP: 604800,         // 7 дней — отпечаток автобэкапа
+  TTL_ROSTER: 2592000,               // 30 дней — ростер участников
+
+  // Медиа
+  MAX_MEDIA_MB: 15,                   // макс. размер файла для скачивания (Bot API лимит 20)
+  MAX_MEDIA_MB_HARD_CAP: 20,         // жёсткий потолок (лимит Telegram Bot API)
+  MAX_WEB_TEXT_CHARS: 12000,          // макс. символов при чтении веб-страниц
+  MAX_DOC_CHARS: 20000,               // макс. символов при чтении документов
+  MAX_YOUTUBE_DESC_CHARS: 2000,       // макс. символов описания YouTube
+
+// Сеть и таймауты (мс)
+  LLM_TIMEOUT_MS: 0,             // таймаут LLM-запроса (или 0 = без лимита)
+  LOCAL_TIMEOUT_MS: 0,               // таймаут локальной модели (0 = без таймаута)
+  WEB_FETCH_TIMEOUT_MS: 10000,       // таймаут загрузки веб-страниц
+  YOUTUBE_OEMBED_TIMEOUT_MS: 7000,   // таймаут oEmbed
+  YOUTUBE_CAPTION_TIMEOUT_MS: 8000,  // таймаут субтитров
+  PIPED_TIMEOUT_MS: 6000,            // таймаут Piped/Invidious
+  DDG_SEARCH_TIMEOUT_MS: 7500,       // таймаут DuckDuckGo
+  GOOGLE_NEWS_TIMEOUT_MS: 7000,      // таймаут Google News RSS
+  TAVILY_TIMEOUT_MS: 8000,           // таймаут Tavily
+  WIKIPEDIA_TIMEOUT_MS: 6000,        // таймаут Wikipedia
+  CBR_TIMEOUT_MS: 5000,              // таймаут ЦБ РФ
+  JINA_READER_TIMEOUT_MS: 10000,     // таймаут Jina Reader
+
+  // Поведение
+  AUTO_COOLDOWN_MS: 45000,           // пауза между автореакциями
+  AUTONOMOUS_MIN_TEXT_LEN: 4,        // мин. длина для автореакции
+  REPLY_SNIPPET_CHARS: 250,          // символов в сниппете реплая
+  ANTI_REPEAT_LINES: 3,              // сколько последних реплик проверять
+  ANTI_REPEAT_CHARS: 140,            // символов из каждой реплики
+  SPA_FALLBACK_THRESHOLD: 180,       // порог для SPA-фолбэка через Jina
+
+  // Telegram
+  TG_MESSAGE_CHUNK: 3700,            // размер чанка для отправки (лимит 4096, запас на HTML)
+  TG_MAX_URLS_PER_MSG: 2,            // макс. ссылок для авто-чтения
+  TG_MAX_STICKERS: 2,                // макс. стикеров за раз
+  TG_MAX_GIFS: 2,                    // макс. GIF за раз
+  TG_MAX_REACTIONS: 2,               // макс. реакций за раз
+
+  // Дедуп и лимиты
+  SEEN_UPDATES_CAP: 500,             // макс. update_id в памяти
+  NIGHTLY_BACKUP_MAX_CHATS: 50,      // макс. чатов за один крон-прогон
+  ACTIVE_DAY_MAX_CHATS: 200,         // макс. чатов в дневном списке
+  FORGET_MAX_PAIRS: 50,              // макс. пар для /forget N
+  SKILL_NAME_MAX_LEN: 60,            // макс. длина названия навыка
+  SKILL_RULE_MAX_LEN: 800,           // макс. длина правила навыка
+  SAVE_TITLE_MAX_LEN: 60,            // макс. длина заголовка снимка
+  SEARCH_QUERY_MAX_LEN: 200,         // макс. длина поискового запроса
+  EMBEDDING_TEXT_MAX_CHARS: 3500,    // макс. символов для эмбеддинга
+  EMBEDDING_PRECISION: 100000,       // точность округления эмбеддингов
+
+  // Mute
+  MUTE_DEFAULT_MS: 900000,           // 15 минут по умолчанию
+  MUTE_MAX_MS: 31536000000,          // 365 дней максимум
+
+  // OpenRouter afford retry
+  ESTIMATE_INPUT_OVERHEAD: 300,      // запас при оценке входных токенов
+
+  // Часовой пояс
+  TIMEZONE: "Europe/Moscow",
+};
+
+// ─── Деструктуризация для удобства ───────────────────────────────────────────
+const {
+  DEFAULT_MODEL_GOOGLE: DEFAULT_GEMINI_MODEL,
+  DEFAULT_MODEL_OPENROUTER: DEFAULT_OPENROUTER_MODEL,
+  ACTIVE_TOKEN_BUDGET: DEFAULT_ACTIVE_TOKEN_BUDGET,
+  MAX_OUTPUT_TOKENS: DEFAULT_MAX_OUTPUT_TOKENS,
+  AUTO_RAG_MAX_CHUNKS,
+  SUMMARY_MAX_CHARS,
+  MAX_MEDIA_MB: DEFAULT_MAX_MEDIA_MB,
+  MAX_WEB_TEXT_CHARS,
+  MAX_DOC_CHARS,
+  LLM_TIMEOUT_MS,
+  LOCAL_TIMEOUT_MS,
+  AUTO_COOLDOWN_MS,
+  MAX_SKILLS_PER_CHAT,
+  MAX_SAVES_PER_CHAT,
+  MAX_ROSTER_SIZE,
+  TIMEZONE,
+  SEEN_UPDATES_CAP,
+} = CONFIG;
+
+// Дедуп апдейтов в памяти изолята
 const SEEN_UPDATES = new Set();
-const SEEN_UPDATES_CAP = 500;
 
 const PRESET_MODELS = [
   { label: "Gemma 4 31B (Google AI Studio)", id: "gemma-4-31b-it" },
   { label: "Gemma 4 26B MoE (Google AI Studio)", id: "gemma-4-26b-a4b-it" },
-  { label: "Gemma 4 12B Unified (со слухом)", id: "gemma-4-12b-it" },
+  { label: "Gemma 4 26B MoE (Cloudflare Free)", id: "cf:@cf/google/gemma-4-26b-a4b-it" },
+  { label: "Qwen 3.8 27B (Cloudflare Free)", id: "cf:@cf/qwen/qwen3.8-27b" },
+  { label: "DeepSeek V4.1 Flash (Cloudflare Free)", id: "cf:@cf/deepseek-ai/deepseek-v4.1-flash-1017" },
   { label: "Gemma 4 31B (OpenRouter Free)", id: "google/gemma-4-31b-it:free" },
   { label: "Gemma 4 26B MoE (OpenRouter Free)", id: "google/gemma-4-26b-a4b-it:free" },
-  { label: "OpenRouter Free (Автовыбор)", id: "openrouter/free" },
   { label: "🖥 Local LLM (Туннель + облачный фолбэк)", id: "local:default" },
 ];
+
 
 const DEFAULT_HELP_TEXT = `Мои возможности и команды (настраиваются отдельно для каждого чата и ЛС):
 
@@ -60,59 +179,58 @@ function hasValidGoogleKey(env) {
 }
 
 function getMaxMediaBytes(env) {
-  const mb = parseFloat(env.MAX_MEDIA_MB || String(DEFAULT_MAX_MEDIA_MB));
-  const safeMb = Number.isFinite(mb) && mb > 0 ? Math.min(mb, 20) : DEFAULT_MAX_MEDIA_MB;
+  const mb = parseFloat(env.MAX_MEDIA_MB || String(CONFIG.MAX_MEDIA_MB));
+  const safeMb = Number.isFinite(mb) && mb > 0 ? Math.min(mb, CONFIG.MAX_MEDIA_MB_HARD_CAP) : CONFIG.MAX_MEDIA_MB;
   return Math.floor(safeMb * 1024 * 1024);
 }
 
 async function getTokenBudget(env, _selectedModel = null, chatId = null) {
   if (env.CHAT_KV && chatId) {
     const chatBudget = parseInt((await env.CHAT_KV.get(`budget:${chatId}`)) || "", 10);
-    if (Number.isFinite(chatBudget) && chatBudget >= 2000) return chatBudget;
+    if (Number.isFinite(chatBudget) && chatBudget >= CONFIG.MIN_BUDGET) return chatBudget;
   }
   const envBudget = parseInt(env.TOKEN_BUDGET || "", 10);
-  if (Number.isFinite(envBudget) && envBudget >= 2000) return envBudget;
-  return DEFAULT_ACTIVE_TOKEN_BUDGET;
+  if (Number.isFinite(envBudget) && envBudget >= CONFIG.MIN_BUDGET) return envBudget;
+  return CONFIG.ACTIVE_TOKEN_BUDGET;
 }
 
-// Лимит длины ответа: per-chat KV → env.MAX_OUTPUT_TOKENS → дефолт
 async function getMaxOutputTokens(env, chatId = null) {
   if (env.CHAT_KV && chatId) {
     const perChat = parseInt((await env.CHAT_KV.get(`maxout:${chatId}`)) || "", 10);
-    if (Number.isFinite(perChat) && perChat >= 64) return perChat;
+    if (Number.isFinite(perChat) && perChat >= CONFIG.MIN_OUTPUT_TOKENS) return perChat;
   }
   const fromEnv = parseInt(env.MAX_OUTPUT_TOKENS || "", 10);
   if (Number.isFinite(fromEnv) && fromEnv > 0) return fromEnv;
-  return DEFAULT_MAX_OUTPUT_TOKENS;
+  return CONFIG.MAX_OUTPUT_TOKENS;
 }
 
 function getNowInfo(dateObj = new Date()) {
   const dateFmt = new Intl.DateTimeFormat("ru-RU", {
-    timeZone: TIMEZONE, day: "2-digit", month: "2-digit", year: "numeric",
+    timeZone: CONFIG.TIMEZONE, day: "2-digit", month: "2-digit", year: "numeric",
   }).format(dateObj);
   const timeFmt = new Intl.DateTimeFormat("ru-RU", {
-    timeZone: TIMEZONE, hour: "2-digit", minute: "2-digit",
+    timeZone: CONFIG.TIMEZONE, hour: "2-digit", minute: "2-digit",
   }).format(dateObj);
   const fullFmt = new Intl.DateTimeFormat("ru-RU", {
-    timeZone: TIMEZONE, weekday: "long", day: "numeric", month: "long",
+    timeZone: CONFIG.TIMEZONE, weekday: "long", day: "numeric", month: "long",
     year: "numeric", hour: "2-digit", minute: "2-digit",
   }).format(dateObj);
   const isoDay = new Intl.DateTimeFormat("en-CA", {
-    timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+    timeZone: CONFIG.TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
   }).format(dateObj);
   return { dateStr: dateFmt, timeStr: timeFmt, fullStr: fullFmt, isoDay, ts: dateObj.getTime() };
 }
 
 function estimateTokens(text) {
   if (!text) return 0;
-  return Math.ceil(text.length / 2.8);
+  return Math.ceil(text.length / CONFIG.TOKENS_PER_CHAR_RATIO);
 }
 
 function fitHistoryToBudget(history, budgetTokens) {
   let used = 0;
   let cutIndex = history.length;
   for (let i = history.length - 1; i >= 0; i--) {
-    const msgTokens = estimateTokens(history[i].content) + 6;
+    const msgTokens = estimateTokens(history[i].content) + CONFIG.SERVICE_TOKENS_PER_MSG;
     if (used + msgTokens > budgetTokens && cutIndex < history.length) break;
     used += msgTokens;
     cutIndex = i;
@@ -156,7 +274,6 @@ function escapeHtmlAttr(str) {
   return escapeHtml(str).replace(/"/g, "&quot;");
 }
 
-// Markdown + tg://user + кастомные эмодзи + цитаты/спойлеры → валидный Telegram HTML
 function prepareSafeTelegramHtml(text) {
   const tokens = [];
   const pushToken = (html) => {
@@ -210,7 +327,7 @@ function extractUrls(text) {
   if (!text) return [];
   const matches = text.match(/https?:\/\/[^\s<>()"]+/gi) || [];
   const cleaned = matches.map((u) => u.replace(/[.,!?;:)]+$/, ""));
-  return [...new Set(cleaned)].slice(0, 2);
+  return [...new Set(cleaned)].slice(0, CONFIG.TG_MAX_URLS_PER_MSG);
 }
 
 function parseYouTubeId(urlStr) {
@@ -227,7 +344,10 @@ function parseYouTubeId(urlStr) {
   return null;
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = LLM_TIMEOUT_MS) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = CONFIG.LLM_TIMEOUT_MS) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return await fetch(url, options);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -240,7 +360,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = LLM_TIMEOUT_MS) {
   }
 }
 
-async function fetchViaJinaReader(targetUrl, timeoutMs = 10000) {
+async function fetchViaJinaReader(targetUrl, timeoutMs = CONFIG.JINA_READER_TIMEOUT_MS) {
   try {
     const res = await fetchWithTimeout(
       `https://r.jina.ai/${targetUrl}`,
@@ -257,13 +377,12 @@ async function fetchViaJinaReader(targetUrl, timeoutMs = 10000) {
     let txt = (await res.text()).trim();
     const mdMarker = txt.indexOf("Markdown Content:");
     if (mdMarker !== -1) txt = txt.slice(mdMarker + "Markdown Content:".length).trim();
-    return txt.slice(0, MAX_WEB_TEXT_CHARS);
+    return txt.slice(0, CONFIG.MAX_WEB_TEXT_CHARS);
   } catch {
     return "";
   }
 }
 
-// Скобочный сканер: целостный JSON-блок после маркера (не режется по первой ])
 function extractJsonBlock(source, marker) {
   const start = source.indexOf(marker);
   if (start === -1) return "";
@@ -298,10 +417,10 @@ async function parseCaptionXml(xml) {
   const lines = [...xml.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/g)].map((m) =>
     decodeHtmlEntities(m[1].replace(/<[^>]+>/g, " ")).trim()
   );
-  return lines.filter(Boolean).join(" ").replace(/\s+/g, " ").slice(0, MAX_WEB_TEXT_CHARS);
+  return lines.filter(Boolean).join(" ").replace(/\s+/g, " ").slice(0, CONFIG.MAX_WEB_TEXT_CHARS);
 }
 
-async function tryFetchCaptions(url, timeoutMs = 8000) {
+async function tryFetchCaptions(url, timeoutMs = CONFIG.YOUTUBE_CAPTION_TIMEOUT_MS) {
   try {
     const res = await fetchWithTimeout(url, {}, timeoutMs);
     if (!res.ok) return "";
@@ -314,7 +433,7 @@ async function tryFetchCaptions(url, timeoutMs = 8000) {
             .map((e) => (e.segs || []).map((s) => s.utf8 || "").join(""))
             .filter(Boolean)
             .join(" ");
-          return txt.replace(/\s+/g, " ").slice(0, MAX_WEB_TEXT_CHARS);
+          return txt.replace(/\s+/g, " ").slice(0, CONFIG.MAX_WEB_TEXT_CHARS);
         }
       } catch {}
       return "";
@@ -335,7 +454,7 @@ async function fetchYouTubeInfo(videoId) {
     const oembedRes = await fetchWithTimeout(
       `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`,
       {},
-      7000
+      CONFIG.YOUTUBE_OEMBED_TIMEOUT_MS
     );
     if (oembedRes.ok) {
       const meta = await oembedRes.json();
@@ -349,19 +468,18 @@ async function fetchYouTubeInfo(videoId) {
       `${canonicalUrl}&hl=en`,
       {
         headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
           "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
           Cookie: "CONSENT=YES+cb.20210328-17-p0.en+FX+419; SOCS=CAI",
         },
       },
-      10000
+      CONFIG.WEB_FETCH_TIMEOUT_MS
     );
     if (pageRes.ok) {
       const html = await pageRes.text();
       const descMatch = html.match(/"shortDescription":"((?:\\.|[^"\\])*)"/);
       if (descMatch) {
-        try { description = JSON.parse(`"${descMatch[1]}"`).slice(0, 2000); } catch {}
+        try { description = JSON.parse(`"${descMatch[1]}"`).slice(0, CONFIG.MAX_YOUTUBE_DESC_CHARS); } catch {}
       }
       const tracksRaw = extractJsonBlock(html, '"captionTracks":');
       if (tracksRaw) {
@@ -385,17 +503,17 @@ async function fetchYouTubeInfo(videoId) {
   if (!transcript || !description) {
     for (const inst of PIPED_INSTANCES) {
       try {
-        const res = await fetchWithTimeout(`${inst}/streams/${videoId}`, {}, 6000);
+        const res = await fetchWithTimeout(`${inst}/streams/${videoId}`, {}, CONFIG.PIPED_TIMEOUT_MS);
         if (!res.ok) continue;
         const data = await res.json();
-        if (!description && data?.description) description = String(data.description).slice(0, 2000);
+        if (!description && data?.description) description = String(data.description).slice(0, CONFIG.MAX_YOUTUBE_DESC_CHARS);
         if (!title && data?.title) title = data.title;
         if (!transcript && Array.isArray(data?.subtitles)) {
           const sub =
             data.subtitles.find((s) => s.code === "ru") ||
             data.subtitles.find((s) => s.code?.startsWith("en")) ||
             data.subtitles[0];
-          if (sub?.url) transcript = await tryFetchCaptions(sub.url, 6000);
+          if (sub?.url) transcript = await tryFetchCaptions(sub.url, CONFIG.PIPED_TIMEOUT_MS);
         }
         if (transcript && description) break;
       } catch {}
@@ -404,24 +522,24 @@ async function fetchYouTubeInfo(videoId) {
   if (!transcript) {
     for (const inst of INVIDIOUS_INSTANCES) {
       try {
-        const res = await fetchWithTimeout(`${inst}/api/v1/videos/${videoId}?fields=captions,description`, {}, 6000);
+        const res = await fetchWithTimeout(`${inst}/api/v1/videos/${videoId}?fields=captions,description`, {}, CONFIG.PIPED_TIMEOUT_MS);
         if (!res.ok) continue;
         const data = await res.json();
-        if (!description && data?.description) description = String(data.description).slice(0, 2000);
+        if (!description && data?.description) description = String(data.description).slice(0, CONFIG.MAX_YOUTUBE_DESC_CHARS);
         if (Array.isArray(data?.captions)) {
           const cap =
             data.captions.find((c) => c.languageCode === "ru") ||
             data.captions.find((c) => c.languageCode?.startsWith("en")) ||
             data.captions[0];
-          if (cap?.url) transcript = await tryFetchCaptions(inst + cap.url, 6000);
+          if (cap?.url) transcript = await tryFetchCaptions(inst + cap.url, CONFIG.PIPED_TIMEOUT_MS);
         }
         if (transcript) break;
       } catch {}
     }
   }
   if (!description && !transcript) {
-    const readerDump = await fetchViaJinaReader(canonicalUrl, 10000);
-    if (readerDump) description = readerDump.slice(0, MAX_WEB_TEXT_CHARS);
+    const readerDump = await fetchViaJinaReader(canonicalUrl, CONFIG.JINA_READER_TIMEOUT_MS);
+    if (readerDump) description = readerDump.slice(0, CONFIG.MAX_WEB_TEXT_CHARS);
   }
   if (!title && !description && !transcript) {
     return `[YouTube ${canonicalUrl}: failed to retrieve video metadata and subtitles]`;
@@ -452,12 +570,11 @@ async function fetchWebUrlContent(rawUrl) {
       targetUrl,
       {
         headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
           Accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.8",
         },
       },
-      10000
+      CONFIG.WEB_FETCH_TIMEOUT_MS
     );
     if (!res.ok) {
       const fallbackText = await fetchViaJinaReader(targetUrl);
@@ -481,14 +598,14 @@ async function fetchWebUrlContent(rawUrl) {
         .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
         .replace(/<[^>]+>/g, " ");
       text = decodeHtmlEntities(text).replace(/\s+/g, " ").trim();
-      if (text.length < 180) {
+      if (text.length < CONFIG.SPA_FALLBACK_THRESHOLD) {
         const spaFallback = await fetchViaJinaReader(targetUrl);
         if (spaFallback.length > text.length) {
           return `[Web page content (via reader): ${rawUrl}]\n${spaFallback}`;
         }
       }
     }
-    const clipped = text.slice(0, MAX_WEB_TEXT_CHARS);
+    const clipped = text.slice(0, CONFIG.MAX_WEB_TEXT_CHARS);
     return [
       `[Web page content: ${rawUrl}]`,
       pageTitle ? `Title: ${pageTitle}` : "",
@@ -519,7 +636,7 @@ function cleanSearchQuery(raw, fallbackContext = "") {
       .replace(/^[\s\S]*?(?:погугли|загугли|нагугли|поищи|найди|google)\s*/i, "")
       .trim();
   }
-  return q.slice(0, 200);
+  return q.slice(0, CONFIG.SEARCH_QUERY_MAX_LEN);
 }
 
 function shouldAutoWebSearch(text, usesGoogleGrounding) {
@@ -544,7 +661,7 @@ async function searchWikipediaFallback(query) {
     const res = await fetchWithTimeout(
       `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=3`,
       { headers: { "User-Agent": "TelegramBotWorker/1.0" } },
-      6000
+      CONFIG.WIKIPEDIA_TIMEOUT_MS
     );
     if (!res.ok) return "";
     const data = await res.json();
@@ -564,7 +681,7 @@ async function searchWikipediaFallback(query) {
 async function fetchCbrRatesIfNeeded(query) {
   if (!/(курс|доллар|евро|юан|валют|цб|usd|eur|cny|rub)/i.test(query)) return "";
   try {
-    const res = await fetchWithTimeout("https://www.cbr-xml-daily.ru/daily_json.js", {}, 5000);
+    const res = await fetchWithTimeout("https://www.cbr-xml-daily.ru/daily_json.js", {}, CONFIG.CBR_TIMEOUT_MS);
     if (!res.ok) return "";
     const data = await res.json();
     const v = data?.Valute;
@@ -589,12 +706,11 @@ async function searchDuckDuckGoHtml(query) {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         },
         body: `q=${encodeURIComponent(query)}`,
       },
-      7500
+      CONFIG.DDG_SEARCH_TIMEOUT_MS
     );
     if (!res.ok) return "";
     const html = await res.text();
@@ -628,7 +744,7 @@ async function searchGoogleNewsRss(query) {
     const res = await fetchWithTimeout(
       `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${params}`,
       { headers: { "User-Agent": "Mozilla/5.0" } },
-      7000
+      CONFIG.GOOGLE_NEWS_TIMEOUT_MS
     );
     if (!res.ok) return "";
     const xml = await res.text();
@@ -673,7 +789,7 @@ async function searchWebFree(env, rawQuery, fallbackContext = "") {
             include_answer: true,
           }),
         },
-        8000
+        CONFIG.TAVILY_TIMEOUT_MS
       );
       if (res.ok) {
         const data = await res.json();
@@ -708,7 +824,7 @@ async function gatherLinksContext(env, texts, searchQuery = "", allowAutoSearch 
       if (!allUrls.includes(u)) allUrls.push(u);
     }
   }
-  const limited = allUrls.slice(0, 2);
+  const limited = allUrls.slice(0, CONFIG.TG_MAX_URLS_PER_MSG);
   const parts = [];
   if (limited.length > 0) {
     const results = await Promise.all(limited.map((u) => fetchWebUrlContent(u)));
@@ -757,7 +873,6 @@ function extractMediaInfo(message) {
   if (message.video) {
     return { fileId: message.video.file_id, fileSize: message.video.file_size || 0, mimeType: message.video.mime_type || "video/mp4", kind: "video", tag: "[Видео]" };
   }
-  // Текстовые документы: читаем содержимое как текст
   if (message.document) {
     const mt = message.document.mime_type || "";
     const fname = (message.document.file_name || "").toLowerCase();
@@ -801,7 +916,7 @@ function buildUserHistoryEntry(msg, cleanText, ownMedia, replyMedia, isPrivate) 
   let entryBody = `${mediaPrefix}${effectiveText}`;
   if (replyContent) {
     const replyAuthor = formatSenderLabel(msg.reply_to_message.from);
-    const snippet = replyContent.slice(0, 250);
+    const snippet = replyContent.slice(0, CONFIG.REPLY_SNIPPET_CHARS);
     entryBody = `(replying to ${replyAuthor}: "${snippet}") ${entryBody}`;
   } else if (replyMedia) {
     const replyAuthor = formatSenderLabel(msg.reply_to_message.from);
@@ -810,7 +925,7 @@ function buildUserHistoryEntry(msg, cleanText, ownMedia, replyMedia, isPrivate) 
   return isPrivate ? entryBody : `[${senderLabel}]: ${entryBody}`;
 }
 
-async function safeFetchJson(url, options, label, timeoutMs = LLM_TIMEOUT_MS) {
+async function safeFetchJson(url, options, label, timeoutMs = CONFIG.LLM_TIMEOUT_MS) {
   const res = await fetchWithTimeout(url, options, timeoutMs);
   const rawText = await res.text();
   let data;
@@ -860,13 +975,12 @@ async function downloadTelegramMedia(env, mediaInfo) {
     };
   }
   if (mediaInfo.kind === "text_doc") {
-    const text = new TextDecoder("utf-8").decode(buffer).slice(0, MAX_DOC_CHARS);
+    const text = new TextDecoder("utf-8").decode(buffer).slice(0, CONFIG.MAX_DOC_CHARS);
     return { kind: "text_doc", text, tag: mediaInfo.tag, mimeType: mediaInfo.mimeType };
   }
   return { kind: mediaInfo.kind, mimeType: mediaInfo.mimeType, base64: arrayBufferToBase64(buffer), tag: mediaInfo.tag };
 }
 
-// Медиа-роутинг без захардкоженных резервных моделей: всё через env
 function resolveMediaExecution(env, selectedModel, mediaData) {
   if (!mediaData) return { model: selectedModel, mediaForApi: null, contextNote: "" };
   if (mediaData.tooLarge) return { model: selectedModel, mediaForApi: null, contextNote: mediaData.note };
@@ -879,6 +993,8 @@ function resolveMediaExecution(env, selectedModel, mediaData) {
   }
   const clean = selectedModel.trim();
   const isLocal = /^local:/i.test(clean);
+  const isCf = /^cf:/i.test(clean);
+  const isCustom = /^custom:/i.test(clean);
   const isGoogleDirect = shouldUseGoogleDirect(env, clean);
   if (mediaData.kind === "audio") {
     const configuredAudioModel = (env.AUDIO_MODEL || "").trim();
@@ -906,7 +1022,15 @@ function resolveMediaExecution(env, selectedModel, mediaData) {
         contextNote: `[System note: User sent ${mediaData.tag}, but LOCAL_VIDEO is not enabled for local models. Respond to their caption or explain how to enable VIDEO_MODEL / LOCAL_VIDEO.]`,
       };
     }
+    if (isCf || isCustom) {
+      return {
+        model: selectedModel,
+        mediaForApi: null,
+        contextNote: `[System note: User sent ${mediaData.tag}, which is not supported on ${clean}. Respond to their text/caption.]`,
+      };
+    }
     if (isGoogleDirect) return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
+
     if (String(env.OPENROUTER_VIDEO || "").toLowerCase() === "true") {
       return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
     }
@@ -929,6 +1053,19 @@ async function getEffectiveLocalUrl(env, chatId) {
   return (env.LOCAL_API_URL || "").trim();
 }
 
+async function getLocalTimeoutMs(env, chatId = null) {
+  if (env.CHAT_KV && chatId) {
+    const rawChat = await env.CHAT_KV.get(`local_timeout:${chatId}`);
+    if (rawChat !== null && rawChat.trim() !== "") {
+      const chatVal = parseInt(rawChat, 10);
+      if (Number.isFinite(chatVal) && chatVal >= 0) return chatVal;
+    }
+  }
+  const envVal = parseInt(env.LOCAL_TIMEOUT_MS ?? "", 10);
+  if (Number.isFinite(envVal) && envVal >= 0) return envVal;
+  return CONFIG.LOCAL_TIMEOUT_MS;
+}
+
 function normalizeLocalEndpoint(rawUrl) {
   const clean = rawUrl.trim().replace(/\/+$/, "");
   if (/\/chat\/completions$/i.test(clean)) return clean;
@@ -936,7 +1073,6 @@ function normalizeLocalEndpoint(rawUrl) {
   return `${clean}/v1/chat/completions`;
 }
 
-// Ростер участников чата: учим имена/id/юзернеймы из входящих сообщений
 async function rememberChatMember(env, msg) {
   if (!env.CHAT_KV || !msg.chat || msg.chat.type === "private") return;
   const chatId = msg.chat.id;
@@ -960,13 +1096,13 @@ async function rememberChatMember(env, msg) {
   }
   if (!changed) return;
   const trimmed = Object.fromEntries(
-    Object.entries(roster).sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0)).slice(0, MAX_ROSTER_SIZE)
+    Object.entries(roster).sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0)).slice(0, CONFIG.MAX_ROSTER_SIZE)
   );
-  await env.CHAT_KV.put(`roster:${chatId}`, JSON.stringify(trimmed), { expirationTtl: 2592000 });
+  await env.CHAT_KV.put(`roster:${chatId}`, JSON.stringify(trimmed), { expirationTtl: CONFIG.TTL_ROSTER });
 }
 
 function formatRosterBlock(roster) {
-  const entries = Object.entries(roster).slice(0, 15);
+  const entries = Object.entries(roster).slice(0, CONFIG.ROSTER_DISPLAY_LIMIT);
   if (entries.length === 0) return "";
   return `[Known chat members (name — id — @username):\n${entries
     .map(([id, u]) => `• ${u.name} — ${id}${u.username ? ` — @${u.username}` : ""}`)
@@ -975,13 +1111,12 @@ function formatRosterBlock(roster) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.method !== "POST") return new Response("Worker is active (v2.8 Full Stack)");
+    if (request.method !== "POST") return new Response("Worker is active (v3.0 Config)");
     const update = await request.json();
-    // Дедуп: Telegram может доставить тот же update повторно при таймауте вебхука
     const uid = update.update_id;
     if (typeof uid === "number") {
       if (SEEN_UPDATES.has(uid)) return new Response("OK");
-      if (SEEN_UPDATES.size >= SEEN_UPDATES_CAP) {
+      if (SEEN_UPDATES.size >= CONFIG.SEEN_UPDATES_CAP) {
         const first = SEEN_UPDATES.values().next().value;
         SEEN_UPDATES.delete(first);
       }
@@ -1019,7 +1154,7 @@ async function runScheduledNightlyBackup(env) {
       if (Array.isArray(arr)) for (const id of arr) chatIds.add(String(id));
     } catch {}
   }
-  for (const chatId of [...chatIds].slice(0, 50)) {
+  for (const chatId of [...chatIds].slice(0, CONFIG.NIGHTLY_BACKUP_MAX_CHATS)) {
     try {
       const rawHist = await env.CHAT_KV.get(`history:${chatId}`);
       if (!rawHist) continue;
@@ -1029,7 +1164,7 @@ async function runScheduledNightlyBackup(env) {
       const lastSavedFp = await env.CHAT_KV.get(`last_autobackup_fp:${chatId}`);
       if (lastSavedFp === fingerprint) continue;
       await saveChatSnapshot(env, chatId, `Автобэкап ${nowInfo.dateStr}`);
-      await env.CHAT_KV.put(`last_autobackup_fp:${chatId}`, fingerprint, { expirationTtl: 604800 });
+      await env.CHAT_KV.put(`last_autobackup_fp:${chatId}`, fingerprint, { expirationTtl: CONFIG.TTL_AUTOBACKUP_FP });
     } catch {}
   }
 }
@@ -1049,7 +1184,7 @@ async function markChatActiveToday(env, chatId) {
   const strId = String(chatId);
   if (!list.includes(strId)) {
     list.push(strId);
-    await env.CHAT_KV.put(key, JSON.stringify(list.slice(-200)), { expirationTtl: 172800 });
+    await env.CHAT_KV.put(key, JSON.stringify(list.slice(-CONFIG.ACTIVE_DAY_MAX_CHATS)), { expirationTtl: CONFIG.TTL_ACTIVE_DAY });
   }
 }
 
@@ -1062,7 +1197,6 @@ async function tgApi(env, method, payload) {
   return res.json();
 }
 
-// [STICKER: id], [GIF: id], [REACT: emoji] → Bot API
 async function dispatchMediaDirectives(env, chatId, text, replyToMessageId = null) {
   let cleaned = text;
   const stickers = [];
@@ -1084,12 +1218,12 @@ async function dispatchMediaDirectives(env, chatId, text, replyToMessageId = nul
     return "";
   });
   cleaned = cleaned.replace(/\n{3,}/g, "\n").trim();
-  for (const stickerId of stickers.slice(0, 2)) {
+  for (const stickerId of stickers.slice(0, CONFIG.TG_MAX_STICKERS)) {
     const payload = { chat_id: chatId, sticker: stickerId };
     if (replyToMessageId) payload.reply_parameters = { message_id: replyToMessageId };
     await tgApi(env, "sendSticker", payload).catch(() => {});
   }
-  for (const gifId of gifs.slice(0, 2)) {
+  for (const gifId of gifs.slice(0, CONFIG.TG_MAX_GIFS)) {
     const payload = { chat_id: chatId, animation: gifId };
     if (replyToMessageId) payload.reply_parameters = { message_id: replyToMessageId };
     await tgApi(env, "sendAnimation", payload).catch(() => {});
@@ -1098,19 +1232,23 @@ async function dispatchMediaDirectives(env, chatId, text, replyToMessageId = nul
     await tgApi(env, "setMessageReaction", {
       chat_id: chatId,
       message_id: replyToMessageId,
-      reaction: reactions.slice(0, 2).map((e) => ({ type: "emoji", emoji: e })),
+      reaction: reactions.slice(0, CONFIG.TG_MAX_REACTIONS).map((e) => ({ type: "emoji", emoji: e })),
     }).catch(() => {});
   }
-  return { cleanedText: cleaned, sentMedia: stickers.length > 0 || gifs.length > 0 };
+  return {
+  cleanedText: cleaned,
+  sentMedia: stickers.length > 0 || gifs.length > 0,
+  sentReaction: reactions.length > 0,
+};
 }
 
 async function tgSendSafe(env, chatId, text, replyToMessageId = null, extra = {}) {
-  const { cleanedText, sentMedia } = await dispatchMediaDirectives(env, chatId, text || "", replyToMessageId);
-  if (!cleanedText && sentMedia) return null;
+  const { cleanedText, sentMedia, sentReaction } = await dispatchMediaDirectives(env, chatId, text || "", replyToMessageId);
+  if (!cleanedText.trim() && (sentMedia || sentReaction)) return null;
   const rawSafe = cleanedText && cleanedText.trim() ? cleanedText : "(Модель вернула пустой ответ)";
   let firstSentMsgId = null;
-  for (let i = 0; i < rawSafe.length; i += 3700) {
-    const chunk = rawSafe.slice(i, i + 3700);
+  for (let i = 0; i < rawSafe.length; i += CONFIG.TG_MESSAGE_CHUNK) {
+    const chunk = rawSafe.slice(i, i + CONFIG.TG_MESSAGE_CHUNK);
     const prepared = prepareSafeTelegramHtml(chunk);
     const payload = { chat_id: chatId, text: prepared.text, disable_web_page_preview: true, ...extra };
     if (prepared.hasHtml) payload.parse_mode = "HTML";
@@ -1130,9 +1268,20 @@ async function tgSendSafe(env, chatId, text, replyToMessageId = null, extra = {}
 function shouldUseGoogleDirect(env, modelId) {
   if (!hasValidGoogleKey(env)) return false;
   const clean = modelId.trim();
-  if (clean.includes("/") || clean.endsWith(":free") || /^local:/i.test(clean)) return false;
+  if (clean.includes("/") || clean.endsWith(":free") || /^(local|cf|custom):/i.test(clean)) return false;
   return /^(gemini|gemma)-/i.test(clean);
 }
+
+function getApiProviderLabel(env, modelId) {
+  const clean = modelId.trim();
+  if (/^local:/i.test(clean)) return "Локальный туннель (с фолбэком в облако)";
+  if (/^cf:/i.test(clean)) return "Cloudflare Workers AI (Free)";
+  if (/^custom:/i.test(clean)) return "Custom OpenAI API";
+  if (shouldUseGoogleDirect(env, clean)) return "Google AI Studio (прямой)";
+  return "OpenRouter";
+}
+
+
 
 function supportsNativeGoogleSearch(env, modelId) {
   if (!shouldUseGoogleDirect(env, modelId)) return false;
@@ -1140,9 +1289,8 @@ function supportsNativeGoogleSearch(env, modelId) {
   return /^gemini-/i.test(modelId.trim());
 }
 
-async function callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt, messages, mediaData = null, maxOut = DEFAULT_MAX_OUTPUT_TOKENS) {
+async function callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS, timeoutMs = CONFIG.LOCAL_TIMEOUT_MS) {
   const endpoint = normalizeLocalEndpoint(localUrl);
-  const timeoutMs = parseInt(env.LOCAL_TIMEOUT_MS || String(LOCAL_TIMEOUT_MS), 10) || LOCAL_TIMEOUT_MS;
   const apiKey = (env.LOCAL_API_KEY || "sk-no-key-required").trim();
   const mappedMessages = messages.map((m, idx) => {
     if (idx === messages.length - 1 && mediaData) {
@@ -1191,7 +1339,7 @@ async function callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt
   return content;
 }
 
-async function callCloudLLM(env, selectedModel, systemPrompt, messages, mediaData = null, maxOut = DEFAULT_MAX_OUTPUT_TOKENS) {
+async function callCloudLLM(env, selectedModel, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS) {
   const cleanModel = selectedModel.trim();
   if (shouldUseGoogleDirect(env, cleanModel)) {
     const contents = messages.map((m, idx) => {
@@ -1304,8 +1452,8 @@ async function callCloudLLM(env, selectedModel, systemPrompt, messages, mediaDat
           (sum, m) => sum + estimateTokens(typeof m.content === "string" ? m.content : JSON.stringify(m.content)),
           0
         );
-        const safeMax = affordableTotal - estInput - 300;
-        if (safeMax >= 512) return sendOpenRouter(targetModel, safeMax);
+        const safeMax = affordableTotal - estInput - CONFIG.AFFORD_RETRY_BUFFER;
+        if (safeMax >= CONFIG.AFFORD_RETRY_MIN_TOKENS) return sendOpenRouter(targetModel, safeMax);
       }
       const choice = data.choices?.[0];
       const content = choice?.message?.content;
@@ -1333,28 +1481,123 @@ async function callCloudLLM(env, selectedModel, systemPrompt, messages, mediaDat
   throw new Error("Не задан GEMINI_API_KEY (AQ. или AIza...) или OPENROUTER_API_KEY.");
 }
 
+async function callCloudflareWorkersAI(env, cfModelId, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS) {
+  if (!env?.AI) throw new Error("Биндинг env.AI не привязан к воркеру в настройках Cloudflare.");
+  const cleanId = cfModelId.trim() || "@cf/google/gemma-4-26b-a4b-it";
+  const mappedMessages = messages.map((m, idx) => {
+    if (idx === messages.length - 1 && mediaData && mediaData.kind === "image") {
+      return {
+        role: m.role,
+        content: [
+          { type: "text", text: m.content },
+          { type: "image_url", image_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` } },
+        ],
+      };
+    }
+    return { role: m.role, content: m.content };
+  });
+  const apiMessages = [
+    { role: "system", content: systemPrompt },
+    ...mappedMessages,
+  ];
+  const res = await env.AI.run(cleanId, {
+    messages: apiMessages,
+    max_tokens: maxOut,
+  });
+  const content = res?.response || res?.choices?.[0]?.message?.content || (typeof res === "string" ? res : "");
+  if (!content || !content.trim()) {
+    throw new Error(`Cloudflare AI (${cleanId}) вернул пустой ответ`);
+  }
+  return content;
+}
+
+
+async function getCustomApiConfig(env, chatId) {
+  if (!env.CHAT_KV) return null;
+  const raw = (chatId && (await env.CHAT_KV.get(`custom_api:${chatId}`))) || (await env.CHAT_KV.get("custom_api:global"));
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function callCustomOpenAICompat(env, chatId, customModelName, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS) {
+  const cfg = await getCustomApiConfig(env, chatId);
+  if (!cfg?.url || !cfg?.key) {
+    throw new Error("Кастомный API не настроен. Задай через: /customapi https://groq.com | ВАШ_КЛЮЧ");
+  }
+  const endpoint = normalizeLocalEndpoint(cfg.url);
+  const mappedMessages = messages.map((m, idx) => {
+    if (idx === messages.length - 1 && mediaData && mediaData.kind === "image") {
+      return {
+        role: m.role,
+        content: [
+          { type: "text", text: m.content },
+          { type: "image_url", image_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` } },
+        ],
+      };
+    }
+    return { role: m.role, content: m.content };
+  });
+  const apiMessages = [{ role: "system", content: systemPrompt }, ...mappedMessages];
+  const modelToUse = customModelName && customModelName !== "default" ? customModelName : cfg.defaultModel || "gpt-4o-mini";
+  const { data } = await safeFetchJson(
+    endpoint,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.key.trim()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: modelToUse, messages: apiMessages, max_tokens: maxOut }),
+    },
+    `Custom API (${modelToUse})`
+  );
+  const content = data.choices?.[0]?.message?.content;
+  if (!content || !content.trim()) {
+    const errReason = data.error?.message || JSON.stringify(data).slice(0, 200);
+    throw new Error(`Custom API (${modelToUse}): ${errReason}`);
+  }
+  return content;
+}
+
+
 async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = null, options = {}) {
   const cleanModel = selectedModel.trim();
   const maxOut = await getMaxOutputTokens(env, options.chatId || null);
   const cloudFallbackModel =
     (env.MODEL && !/^local:/i.test(env.MODEL) ? env.MODEL.trim() : "") ||
-    (hasValidGoogleKey(env) ? DEFAULT_GEMINI_MODEL : DEFAULT_OPENROUTER_MODEL);
+    (hasValidGoogleKey(env) ? CONFIG.DEFAULT_MODEL_GOOGLE : CONFIG.DEFAULT_MODEL_OPENROUTER);
+  if (/^cf:/i.test(cleanModel)) {
+    const cfModelId = cleanModel.slice("cf:".length).trim();
+    return callCloudflareWorkersAI(env, cfModelId, systemPrompt, messages, mediaData, maxOut);
+  }
+
+  if (/^custom:/i.test(cleanModel)) {
+    const customModelName = cleanModel.slice("custom:".length).trim();
+    return callCustomOpenAICompat(env, options.chatId, customModelName, systemPrompt, messages, mediaData, maxOut);
+  }
+
   if (/^local:/i.test(cleanModel)) {
     const localModelName = cleanModel.slice("local:".length).trim() || "default";
     const localUrl = await getEffectiveLocalUrl(env, options.chatId);
     if (localUrl) {
       try {
-        return await callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt, messages, mediaData, maxOut);
-      } catch {
-        const { model: fbModel, mediaForApi, contextNote } = resolveMediaExecution(env, cloudFallbackModel, mediaData);
-        const fbMessages = contextNote
-          ? messages.map((m, i) => (i === messages.length - 1 ? { ...m, content: `${m.content}\n${contextNote}` } : m))
-          : messages;
-        const fallbackAns = await callCloudLLM(env, fbModel, systemPrompt, fbMessages, mediaForApi, maxOut);
-        if (options.notifyFallback) {
-          return `${fallbackAns}\n\n☁️ <i>[Локальный сервер недоступен — ответ через облако: ${fbModel}]</i>`;
+        const localTimeoutMs = await getLocalTimeoutMs(env, options.chatId);
+        return await callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt, messages, mediaData, maxOut, localTimeoutMs);
+      } catch (localErr) {
+        try {
+          const { model: fbModel, mediaForApi, contextNote } = resolveMediaExecution(env, cloudFallbackModel, mediaData);
+          const fbMessages = contextNote
+            ? messages.map((m, i) => (i === messages.length - 1 ? { ...m, content: `${m.content}\n${contextNote}` } : m))
+            : messages;
+          const fallbackAns = await callCloudLLM(env, fbModel, systemPrompt, fbMessages, mediaForApi, maxOut);
+          if (options.notifyFallback) {
+            return `${fallbackAns}\n\n☁️ <i>[Локалка упала (${escapeHtml(localErr.message)}) — ответ через облако: ${fbModel}]</i>`;
+          }
+          return fallbackAns;
+        } catch (fbErr) {
+          throw new Error(`локалка: ${localErr.message} | фолбэк: ${fbErr.message}`);
         }
-        return fallbackAns;
       }
     } else {
       const { model: fbModel, mediaForApi, contextNote } = resolveMediaExecution(env, cloudFallbackModel, mediaData);
@@ -1374,10 +1617,10 @@ async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = n
 async function getCfEmbedding(env, text) {
   if (!env?.AI || !text) return null;
   try {
-    const res = await env.AI.run("@cf/baai/bge-m3", { text: [text.slice(0, 3500)] });
+    const res = await env.AI.run("@cf/baai/bge-m3", { text: [text.slice(0, CONFIG.EMBEDDING_TEXT_MAX_CHARS)] });
     const vec = res?.data?.[0];
     if (!Array.isArray(vec) || vec.length === 0) return null;
-    return vec.map((v) => Math.round(v * 1e5) / 1e5);
+    return vec.map((v) => Math.round(v * CONFIG.EMBEDDING_PRECISION) / CONFIG.EMBEDDING_PRECISION);
   } catch {
     return null;
   }
@@ -1412,7 +1655,7 @@ async function appendAutoRagChunk(env, chatId, evictedMessages) {
   const textBlock = evictedMessages
     .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${m.content}`)
     .join("\n")
-    .slice(0, 3500);
+    .slice(0, CONFIG.EMBEDDING_TEXT_MAX_CHARS);
   const embedding = await getCfEmbedding(env, textBlock);
   chunks.push({
     dateStr: nowInfo.dateStr,
@@ -1420,13 +1663,13 @@ async function appendAutoRagChunk(env, chatId, evictedMessages) {
     text: textBlock,
     ...(embedding ? { embedding } : {}),
   });
-  await env.CHAT_KV.put(key, JSON.stringify(chunks.slice(-AUTO_RAG_MAX_CHUNKS)), { expirationTtl: 2592000 });
+  await env.CHAT_KV.put(key, JSON.stringify(chunks.slice(-CONFIG.AUTO_RAG_MAX_CHUNKS)), { expirationTtl: CONFIG.TTL_AUTO_RAG });
 }
 
 async function compressEvictedHistory(env, chatId, selectedModel, oldSummary, evictedMessages, activeMessages, historyKey = "history") {
   if (!env.CHAT_KV || evictedMessages.length === 0) return;
   if (historyKey !== "history") {
-    await env.CHAT_KV.put(`${historyKey}:${chatId}`, JSON.stringify(activeMessages), { expirationTtl: 86400 });
+    await env.CHAT_KV.put(`${historyKey}:${chatId}`, JSON.stringify(activeMessages), { expirationTtl: CONFIG.TTL_RAW_HISTORY });
     return;
   }
   await appendAutoRagChunk(env, chatId, evictedMessages);
@@ -1434,7 +1677,7 @@ async function compressEvictedHistory(env, chatId, selectedModel, oldSummary, ev
     .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${m.content}`)
     .join("\n");
   const compressPrompt =
-    "You are a chat memory compression module. Merge the existing summary and the new messages into a dense, factual list of key facts, names, topics, and agreements in the conversation's primary language without fluff. Maximum 2000 characters.";
+    `You are a chat memory compression module. Merge the existing summary and the new messages into a dense, factual list of key facts, names, topics, and agreements in the conversation's primary language without fluff. Maximum ${CONFIG.COMPRESS_PROMPT_MAX_CHARS} characters.`;
   const userPayload = `Existing summary:\n${oldSummary || "Empty"}\n\nNew messages to merge into memory:\n${dialogDump}`;
   try {
     const newSummary = await callLLM(
@@ -1445,10 +1688,10 @@ async function compressEvictedHistory(env, chatId, selectedModel, oldSummary, ev
       null,
       { chatId, notifyFallback: false }
     );
-    await env.CHAT_KV.put(`summary:${chatId}`, newSummary.slice(0, SUMMARY_MAX_CHARS), { expirationTtl: 2592000 });
-    await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(activeMessages), { expirationTtl: 604800 });
+    await env.CHAT_KV.put(`summary:${chatId}`, newSummary.slice(0, CONFIG.SUMMARY_MAX_CHARS), { expirationTtl: CONFIG.TTL_SUMMARY });
+    await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(activeMessages), { expirationTtl: CONFIG.TTL_HISTORY });
   } catch {
-    await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(activeMessages), { expirationTtl: 604800 });
+    await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(activeMessages), { expirationTtl: CONFIG.TTL_HISTORY });
   }
 }
 
@@ -1477,7 +1720,7 @@ function matchesTriggerName(text, names) {
 }
 
 function parseDurationMs(arg) {
-  if (!arg) return 15 * 60 * 1000;
+  if (!arg) return CONFIG.MUTE_DEFAULT_MS;
   const clean = arg.trim().toLowerCase();
   if (clean === "off" || clean === "0") return 0;
   const m = clean.match(/^(\d+)\s*(s|sec|с|сек|m|min|м|мин|h|hr|ч|час|d|д|дн)?$/i);
@@ -1489,7 +1732,7 @@ function parseDurationMs(arg) {
   if (unit.startsWith("s") || unit.startsWith("с")) mult = 1000;
   else if (unit.startsWith("h") || unit.startsWith("ч")) mult = 3600 * 1000;
   else if (unit.startsWith("d") || unit.startsWith("д")) mult = 86400 * 1000;
-  return Math.min(val * mult, 365 * 86400 * 1000);
+  return Math.min(val * mult, CONFIG.MUTE_MAX_MS);
 }
 
 function parseMuteArg(arg) {
@@ -1536,7 +1779,7 @@ async function getChatSkills(env, chatId) {
 
 async function saveChatSkills(env, chatId, skills) {
   if (!env.CHAT_KV) return;
-  const trimmed = skills.slice(-MAX_SKILLS_PER_CHAT);
+  const trimmed = skills.slice(-CONFIG.MAX_SKILLS_PER_CHAT);
   if (trimmed.length === 0) await env.CHAT_KV.delete(`skills:${chatId}`);
   else await env.CHAT_KV.put(`skills:${chatId}`, JSON.stringify(trimmed));
 }
@@ -1568,7 +1811,7 @@ async function saveChatSnapshot(env, chatId, titleArg) {
   const nowInfo = getNowInfo();
   const idx = await getSavesIndex(env, chatId);
   const slotId = `${Date.now().toString(36)}`;
-  const cleanTitle = titleArg ? titleArg.slice(0, 60) : `Снимок ${nowInfo.timeStr}`;
+  const cleanTitle = titleArg ? titleArg.slice(0, CONFIG.SAVE_TITLE_MAX_LEN) : `Снимок ${nowInfo.timeStr}`;
   const [rawHist, summary, prompt, skills] = await Promise.all([
     env.CHAT_KV.get(`history:${chatId}`),
     env.CHAT_KV.get(`summary:${chatId}`),
@@ -1590,7 +1833,7 @@ async function saveChatSnapshot(env, chatId, titleArg) {
   };
   await env.CHAT_KV.put(`save:${chatId}:${slotId}`, JSON.stringify(payload));
   idx.push({ id: slotId, title: cleanTitle, dateStr: nowInfo.dateStr, timeStr: nowInfo.timeStr, msgCount: history.length });
-  while (idx.length > MAX_SAVES_PER_CHAT) {
+  while (idx.length > CONFIG.MAX_SAVES_PER_CHAT) {
     const removed = idx.shift();
     if (removed?.id) await env.CHAT_KV.delete(`save:${chatId}:${removed.id}`);
   }
@@ -1632,18 +1875,18 @@ function extractQueryStems(queryText) {
     .toLowerCase()
     .replace(/[^а-яёa-z0-9\s]/gi, " ")
     .split(/\s+/)
-    .filter((w) => w.length >= 4 && !RAG_STOP_WORDS.has(w));
-  return [...new Set(words.map(stemWord))].slice(0, 14);
+    .filter((w) => w.length >= CONFIG.RAG_MIN_WORD_LEN && !RAG_STOP_WORDS.has(w));
+  return [...new Set(words.map(stemWord))].slice(0, CONFIG.RAG_MAX_STEMS);
 }
 
 async function searchArchiveRag(env, chatId, queryText) {
   if (!env.CHAT_KV || !queryText) return "";
   const stems = extractQueryStems(queryText);
-  const queryVec = env.AI && queryText.trim().length >= 4 ? await getCfEmbedding(env, queryText) : null;
+  const queryVec = env.AI && queryText.trim().length >= CONFIG.RAG_MIN_WORD_LEN ? await getCfEmbedding(env, queryText) : null;
   if (stems.length === 0 && !queryVec) return "";
   const candidates = [];
   const idx = await getSavesIndex(env, chatId);
-  const recentSlots = idx.slice(-12).reverse();
+  const recentSlots = idx.slice(-CONFIG.RAG_RECENT_SLOTS).reverse();
   if (recentSlots.length > 0 && stems.length > 0) {
     const snapshots = await Promise.all(
       recentSlots.map(async (meta) => {
@@ -1668,8 +1911,8 @@ async function searchArchiveRag(env, chatId, queryText) {
         const matchingLines = (snap.history || [])
           .filter((m) => stems.some((st) => m.content.toLowerCase().includes(st)))
           .slice(-4)
-          .map((m) => m.content.slice(0, 220));
-        const excerpt = matchingLines.length > 0 ? matchingLines.join(" | ") : (snap.summary || "").slice(0, 350);
+          .map((m) => m.content.slice(0, CONFIG.RAG_EXCERPT_SNIPPET));
+        const excerpt = matchingLines.length > 0 ? matchingLines.join(" | ") : (snap.summary || "").slice(0, CONFIG.RAG_SUMMARY_EXCERPT);
         candidates.push({ header: `[Снимок /save от ${snap.dateStr} ${snap.timeStr} — «${snap.title}»]`, excerpt, lexScore, vecScore: 0, rrfScore: 0 });
       }
     }
@@ -1688,7 +1931,7 @@ async function searchArchiveRag(env, chatId, queryText) {
           let vecScore = 0;
           if (queryVec && Array.isArray(chunk.embedding)) {
             const sim = cosineSimilarity(queryVec, chunk.embedding);
-            if (sim >= 0.38) vecScore = sim;
+            if (sim >= CONFIG.RAG_VEC_THRESHOLD) vecScore = sim;
           }
           if (lexScore > 0 || vecScore > 0) {
             const lines =
@@ -1697,9 +1940,9 @@ async function searchArchiveRag(env, chatId, queryText) {
                     .split("\n")
                     .filter((line) => stems.some((st) => line.toLowerCase().includes(st)))
                     .slice(-4)
-                    .map((line) => line.slice(0, 240))
+                    .map((line) => line.slice(0, CONFIG.RAG_AUTO_EXCERPT_LINE))
                 : [];
-            const excerpt = lines.length > 0 ? lines.join(" | ") : (chunk.text || "").slice(0, 1000);
+            const excerpt = lines.length > 0 ? lines.join(" | ") : (chunk.text || "").slice(0, CONFIG.RAG_AUTO_EXCERPT_FULL);
             candidates.push({ header: `[История от ${chunk.dateStr} ${chunk.timeStr}]`, excerpt, lexScore, vecScore, rrfScore: 0 });
           }
         }
@@ -1707,7 +1950,7 @@ async function searchArchiveRag(env, chatId, queryText) {
     }
   } catch {}
   if (candidates.length === 0) return "";
-  const rrfK = 60;
+  const rrfK = CONFIG.RAG_RRF_K;
   [...candidates]
     .filter((c) => c.lexScore > 0)
     .sort((a, b) => b.lexScore - a.lexScore)
@@ -1721,7 +1964,7 @@ async function searchArchiveRag(env, chatId, queryText) {
       item.rrfScore += 1 / (rrfK + rank + 1);
     });
   candidates.sort((a, b) => b.rrfScore - a.rrfScore);
-  return candidates.slice(0, 3).map((h) => `${h.header}: ${h.excerpt}`).join("\n");
+  return candidates.slice(0, CONFIG.RAG_MAX_RESULTS).map((h) => `${h.header}: ${h.excerpt}`).join("\n");
 }
 
 async function applySelfModifications(env, chatId, rawReply, currentSkills, currentNames) {
@@ -1732,8 +1975,8 @@ async function applySelfModifications(env, chatId, rawReply, currentSkills, curr
   cleaned = cleaned.replace(
     /(?:^|\n)?[ \t]*(?:[-*•⚙️]+[ \t]*)*`{0,3}\[ADD_SKILL:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]`{0,3}/gi,
     (_, name, rule) => {
-      const cleanName = name.replace(/^[«"'`]+|[»"'`]+$/g, "").trim().slice(0, 60);
-      const cleanRule = rule.trim().slice(0, 800);
+      const cleanName = name.replace(/^[«"'`]+|[»"'`]+$/g, "").trim().slice(0, CONFIG.SKILL_NAME_MAX_LEN);
+      const cleanRule = rule.trim().slice(0, CONFIG.SKILL_RULE_MAX_LEN);
       if (cleanName && cleanRule) {
         const idx = skills.findIndex((s) => s.name.toLowerCase() === cleanName.toLowerCase());
         if (idx !== -1) skills[idx] = { name: cleanName, rule: cleanRule };
@@ -1781,10 +2024,10 @@ async function applySelfModifications(env, chatId, rawReply, currentSkills, curr
     notes.push("добавлено имя отклика");
     cleaned = cleaned.replace(nameRegex, "");
   }
-  cleaned = cleaned.replace(/(?:\n[ \t]*(?:[-*•⚙️]+|`{1,3})[ \t]*)+$/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  cleaned = cleaned.replace(/(?:\n[ \t]*(?:[-*•⚙️]+|`{1,3})[ \t]*)+$/g, "").replace(/\n{3,}/g, "\n").trim();
   if (notes.length > 0) {
     const badge = `\`⚙️ [Самообновление: ${notes.join(", ")}]\``;
-    cleaned = cleaned ? `${cleaned}\n\n${badge}` : badge;
+    cleaned = cleaned ? `${cleaned}\n${badge}` : badge;
   }
   return cleaned;
 }
@@ -1794,7 +2037,7 @@ async function setPendingCommand(env, chatId, userId, cmd, promptMsg, replyToMes
     await tgSendSafe(env, chatId, promptMsg, replyToMessageId);
     return;
   }
-  await env.CHAT_KV.put(`pending:${chatId}:${userId}`, JSON.stringify({ cmd, ts: Date.now() }), { expirationTtl: 300 });
+  await env.CHAT_KV.put(`pending:${chatId}:${userId}`, JSON.stringify({ cmd, ts: Date.now() }), { expirationTtl: CONFIG.TTL_PENDING });
   const keyboard = [...extraRows, [{ text: "❌ Отмена", callback_data: "cancel_pending" }]];
   await tgSendSafe(env, chatId, promptMsg, replyToMessageId, { reply_markup: { inline_keyboard: keyboard } });
 }
@@ -1806,7 +2049,7 @@ async function executeAskCommand(env, chatId, msg, selectedModel, arg, ownMedia,
     replyText ? `[Reply context: ${replyText}]` : "",
   ]
     .filter(Boolean)
-    .join("\n\n");
+    .join("\n");
   await tgApi(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
   const usesGoogleGrounding = supportsNativeGoogleSearch(env, selectedModel);
   const queryForSearch = arg || replyText;
@@ -1821,7 +2064,7 @@ async function executeAskCommand(env, chatId, msg, selectedModel, arg, ownMedia,
     const targetMedia = ownMedia || replyMedia;
     const rawMedia = targetMedia ? await downloadTelegramMedia(env, targetMedia) : null;
     const { model: effectiveModel, mediaForApi, contextNote } = resolveMediaExecution(env, selectedModel, rawMedia);
-    const fullUserMsg = [promptInput, linksContext, contextNote].filter(Boolean).join("\n\n");
+    const fullUserMsg = [promptInput, linksContext, contextNote].filter(Boolean).join("\n");
     const ans = await callLLM(
       env,
       effectiveModel,
@@ -1838,7 +2081,7 @@ async function executeAskCommand(env, chatId, msg, selectedModel, arg, ownMedia,
 
 async function executeTldrCommand(env, chatId, msg, selectedModel, arg) {
   const replyText = msg.reply_to_message?.text || msg.reply_to_message?.caption || "";
-  const sourceText = [arg, replyText].filter(Boolean).join("\n\n");
+  const sourceText = [arg, replyText].filter(Boolean).join("\n");
   await tgApi(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
   const linksContext = await gatherLinksContext(env, [arg, replyText]);
   const payload = [
@@ -1846,7 +2089,7 @@ async function executeTldrCommand(env, chatId, msg, selectedModel, arg) {
     sourceText ? `Source text:\n${sourceText}` : "",
   ]
     .filter(Boolean)
-    .join("\n\n");
+    .join("\n");
   try {
     const summaryAns = await callLLM(
       env,
@@ -1916,8 +2159,8 @@ async function executeAddSkillCommand(env, chatId, messageId, arg) {
     );
     return;
   }
-  const name = arg.slice(0, sepIdx).replace(/^[«"'`]+|[»"'`]+$/g, "").trim().slice(0, 60);
-  const rule = arg.slice(sepIdx + 1).trim().slice(0, 800);
+  const name = arg.slice(0, sepIdx).replace(/^[«"'`]+|[»"'`]+$/g, "").trim().slice(0, CONFIG.SKILL_NAME_MAX_LEN);
+  const rule = arg.slice(sepIdx + 1).trim().slice(0, CONFIG.SKILL_RULE_MAX_LEN);
   if (!name || !rule) {
     await tgSendSafe(env, chatId, "Укажи и название, и правило через |.", messageId);
     return;
@@ -1936,7 +2179,7 @@ async function executeRagCommand(env, chatId, messageId, arg) {
     await tgSendSafe(env, chatId, "В сохранённых архивах (/saves) и холодной истории совпадений не найдено.", messageId);
     return;
   }
-  await tgSendSafe(env, chatId, `Найденные фрагменты по архивам:\n\n${found}`, messageId);
+  await tgSendSafe(env, chatId, `Найденные фрагменты по архивам:\n${found}`, messageId);
 }
 
 async function executeSetHelpCommand(env, chatId, messageId, arg) {
@@ -2000,11 +2243,7 @@ async function handleUpdate(update, env) {
     if (data.startsWith("set_model:")) {
       const chosen = data.slice("set_model:".length).trim();
       await env.CHAT_KV.put(`model:${chatId}`, chosen);
-      const via = /^local:/i.test(chosen)
-        ? "Локальный туннель (с фолбэком в облако)"
-        : shouldUseGoogleDirect(env, chosen)
-        ? "Google AI Studio (прямой)"
-        : "OpenRouter";
+      const via = getApiProviderLabel(env, chosen);
       const nextBudget = await getTokenBudget(env, chosen, chatId);
       await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Выбрана: ${chosen}` });
       await tgApi(env, "editMessageText", {
@@ -2027,7 +2266,7 @@ async function handleUpdate(update, env) {
         });
       } else {
         const num = parseInt(val, 10);
-        if (Number.isFinite(num) && num >= 2000) {
+        if (Number.isFinite(num) && num >= CONFIG.MIN_BUDGET) {
           await env.CHAT_KV.put(`budget:${chatId}`, String(num));
           await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Лимит: ${num}` });
           await tgApi(env, "editMessageText", {
@@ -2052,7 +2291,7 @@ async function handleUpdate(update, env) {
         });
       } else {
         const num = parseInt(val, 10);
-        if (Number.isFinite(num) && num >= 64 && num <= 32000) {
+        if (Number.isFinite(num) && num >= CONFIG.MIN_OUTPUT_TOKENS && num <= CONFIG.MAX_OUTPUT_TOKENS_LIMIT) {
           await env.CHAT_KV.put(`maxout:${chatId}`, String(num));
           await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Лимит: ${num}` });
           await tgApi(env, "editMessageText", {
@@ -2101,7 +2340,7 @@ async function handleUpdate(update, env) {
         await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Мут снят" });
         await tgApi(env, "editMessageText", { chat_id: chatId, message_id: msgId, text: "Мут снят — снова на связи." });
       } else if (durArg === "perm") {
-        await env.CHAT_KV.put(`mute:${chatId}`, "perm", { expirationTtl: 315360000 });
+        await env.CHAT_KV.put(`mute:${chatId}`, "perm", { expirationTtl: CONFIG.TTL_MUTE_PERM });
         await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Замучен навсегда" });
         await tgApi(env, "editMessageText", { chat_id: chatId, message_id: msgId, text: "Замучен навсегда. Размутить: /unmute" });
       } else {
@@ -2111,7 +2350,7 @@ async function handleUpdate(update, env) {
         } else {
           const untilTs = Date.now() + durMs;
           await env.CHAT_KV.put(`mute:${chatId}`, String(untilTs), { expirationTtl: Math.max(60, Math.ceil(durMs / 1000) + 60) });
-          const untilTime = new Intl.DateTimeFormat("ru-RU", { timeZone: TIMEZONE, hour: "2-digit", minute: "2-digit" }).format(new Date(untilTs));
+          const untilTime = new Intl.DateTimeFormat("ru-RU", { timeZone: CONFIG.TIMEZONE, hour: "2-digit", minute: "2-digit" }).format(new Date(untilTs));
           await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Мут на ${formatDurationHuman(durMs)}` });
           await tgApi(env, "editMessageText", {
             chat_id: chatId,
@@ -2130,7 +2369,7 @@ async function handleUpdate(update, env) {
         chat_id: chatId,
         message_id: msgId,
         text: val > 0
-          ? `Автономные реакции включены (шанс ${val}%, пауза ${AUTO_COOLDOWN_MS / 1000} сек).`
+          ? `Автономные реакции включены (шанс ${val}%, пауза ${CONFIG.AUTO_COOLDOWN_MS / 1000} сек).`
           : "Автономные реакции выключены.",
       });
       return;
@@ -2178,8 +2417,8 @@ async function handleUpdate(update, env) {
       }
       const snap = JSON.parse(rawSnap);
       await saveChatSnapshot(env, chatId, "Авто-слепок перед загрузкой");
-      await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: 604800 });
-      if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: 2592000 });
+      await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: CONFIG.TTL_HISTORY });
+      if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: CONFIG.TTL_SUMMARY });
       else await env.CHAT_KV.delete(`summary:${chatId}`);
       if (snap.prompt) await env.CHAT_KV.put(`prompt:${chatId}`, snap.prompt);
       if (Array.isArray(snap.skills)) await saveChatSkills(env, chatId, snap.skills);
@@ -2255,7 +2494,7 @@ async function handleUpdate(update, env) {
       if (idx !== -1) {
         const replyMedia = extractMediaInfo(edited.reply_to_message);
         hist[idx].content = buildUserHistoryEntry(edited, cleanEdited, ownMedia, replyMedia, isPrivate);
-        await env.CHAT_KV.put(histKey, JSON.stringify(hist), { expirationTtl: 604800 });
+        await env.CHAT_KV.put(histKey, JSON.stringify(hist), { expirationTtl: CONFIG.TTL_HISTORY });
       }
     } catch {}
     return;
@@ -2279,9 +2518,10 @@ async function handleUpdate(update, env) {
   await rememberChatMember(env, msg);
 
   const googleReady = hasValidGoogleKey(env);
-  const defaultModel = googleReady ? DEFAULT_GEMINI_MODEL : DEFAULT_OPENROUTER_MODEL;
+  const defaultModel = googleReady ? CONFIG.DEFAULT_MODEL_GOOGLE : CONFIG.DEFAULT_MODEL_OPENROUTER;
   const selectedModel = (env.CHAT_KV && (await env.CHAT_KV.get(`model:${chatId}`))) || env.MODEL || defaultModel;
   const cmdMatch = cleanText.match(/^\/([a-z0-9_!]+)(?:@([a-z0-9_]+))?(?:\s+([\s\S]*))?$/i);
+
   if (cmdMatch && env.CHAT_KV && userId) await env.CHAT_KV.delete(`pending:${chatId}:${userId}`);
 
   // ── Двухшаговый ввод ──
@@ -2363,14 +2603,81 @@ async function handleUpdate(update, env) {
           return;
         }
         const v = parseInt(arg, 10);
-        if (!Number.isFinite(v) || v < 64 || v > 32000) {
-          await tgSendSafe(env, chatId, "Нужно число от 64 до 32000 (например: /maxtokens 1500).", msg.message_id);
+        if (!Number.isFinite(v) || v < CONFIG.MIN_OUTPUT_TOKENS || v > CONFIG.MAX_OUTPUT_TOKENS_LIMIT) {
+          await tgSendSafe(env, chatId, `Нужно число от ${CONFIG.MIN_OUTPUT_TOKENS} до ${CONFIG.MAX_OUTPUT_TOKENS_LIMIT} (например: /maxtokens 1500).`, msg.message_id);
           return;
         }
         await env.CHAT_KV.put(`maxout:${chatId}`, String(v));
         await tgSendSafe(env, chatId, `Лимит длины ответа этого чата: ${v} токенов.`, msg.message_id);
         return;
       }
+	  
+      if (cmd === "customapi" || cmd === "api") {
+        if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        if (!arg) {
+          const cur = await getCustomApiConfig(env, chatId);
+          await tgSendSafe(
+            env,
+            chatId,
+            `Кастомный OpenAI-совместимый API: ${cur ? `${cur.url} (ключ задан)` : "не задан"}.\n\nЗадать для этого чата:\n/customapi https://groq.com | gsk_ваш_ключ\n\nЗадать глобально для всех чатов:\n/customapi global https://groq.com | gsk_ваш_ключ\n\nПосле этого выбери модель:\n/model custom:qwen/qwen3-32b\n\nУдалить: /customapi off`,
+            msg.message_id
+          );
+          return;
+        }
+        if (arg.toLowerCase() === "off" || arg.toLowerCase() === "del") {
+          await env.CHAT_KV.delete(`custom_api:${chatId}`);
+          await tgSendSafe(env, chatId, "Кастомный API для этого чата удалён.", msg.message_id);
+          return;
+        }
+        const isGlobal = /^global\s+/i.test(arg);
+        const cleanArg = isGlobal ? arg.replace(/^global\s+/i, "").trim() : arg;
+        const [rawUrl, rawKey] = cleanArg.split("|").map((s) => s.trim());
+        if (!rawUrl || !rawKey || !/^https?:\/\//i.test(rawUrl)) {
+          await tgSendSafe(env, chatId, "Формат: `/customapi https://адрес_api/v1 | ВАШ_API_КЛЮЧ`", msg.message_id);
+          return;
+        }
+        const targetKey = isGlobal ? "custom_api:global" : `custom_api:${chatId}`;
+        await env.CHAT_KV.put(targetKey, JSON.stringify({ url: rawUrl, key: rawKey }));
+        await tgSendSafe(
+          env,
+          chatId,
+          `Кастомный API сохранён (${isGlobal ? "глобально" : "для этого чата"}): ${rawUrl}\nТеперь можно выбрать любую модель этого провайдера: /model custom:имя_модели`,
+          msg.message_id
+        );
+        return;
+      }
+
+      if (cmd === "father" || cmd === "botfather") {
+        // Готовый список команд для вставки в @BotFather -> /setcommands
+        const botFatherCommands = [
+          "model - Выбрать модель (cf:, custom:, local:, Google, OpenRouter)",
+          "customapi - Подключить любой OpenAI-совместимый API и ключ",
+          "localurl - Задать URL локального туннеля",
+          "prompt - Задать системный промпт чата",
+          "reprompt - Заменить промпт и очистить память",
+          "memory - Статус памяти, модели и настроек чата",
+          "budget - Лимит токенов активного окна",
+          "maxtokens - Лимит длины ответа",
+          "skills - Список навыков чата",
+          "save - Сохранить слепок памяти",
+          "load - Загрузить слепок памяти",
+          "rag - Поиск по архивам чата",
+          "ask - Разовый ответ без роли",
+          "tldr - Краткий пересказ ссылки или текста",
+          "raw - Временный чистый режим без промпта",
+          "clear - Очистить активную память чата",
+          "reset - Полный сброс настроек чата",
+          "help - Справка по возможностям",
+        ].join("\n");
+        await tgSendSafe(
+          env,
+          chatId,
+          `Список команд для меню Telegram (скопируй и отправь в @BotFather → /setcommands):\n\n\`\`\`\n${botFatherCommands}\n\`\`\``,
+          msg.message_id
+        );
+        return;
+      }	  
+	  
       if (cmd === "localurl" || cmd === "tunnel") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
         if (!arg) {
@@ -2384,6 +2691,40 @@ async function handleUpdate(update, env) {
           return;
         }
         await executeLocalUrlCommand(env, chatId, msg.message_id, arg);
+        return;
+      }
+      if (cmd === "localtimeout" || cmd === "timeout") {
+        if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        if (!arg) {
+          const curMs = await getLocalTimeoutMs(env, chatId);
+          const curLabel = curMs === 0 ? "выключен (0)" : `${Math.round(curMs / 1000)} сек (${curMs} мс)`;
+          await tgSendSafe(
+            env,
+            chatId,
+            `Таймаут локальной модели: ${curLabel}.\n\n/localtimeout 60 — 60 сек\n/localtimeout 0 (или off) — убрать таймаут\n/localtimeout reset — вернуть дефолт`,
+            msg.message_id
+          );
+          return;
+        }
+        const low = arg.toLowerCase();
+        if (low === "reset") {
+          await env.CHAT_KV.delete(`local_timeout:${chatId}`);
+          const defMs = await getLocalTimeoutMs(env, chatId);
+          await tgSendSafe(env, chatId, `Таймаут локалки сброшен на дефолт: ${defMs === 0 ? "выключен" : `${Math.round(defMs / 1000)} сек`}.`, msg.message_id);
+          return;
+        }
+        if (low === "off" || low === "0" || low === "none" || low === "inf" || low === "выкл") {
+          await env.CHAT_KV.put(`local_timeout:${chatId}`, "0");
+          await tgSendSafe(env, chatId, "Таймаут локальной модели выключен (0).", msg.message_id);
+          return;
+        }
+        const sec = parseInt(low, 10);
+        if (!Number.isFinite(sec) || sec < 1) {
+          await tgSendSafe(env, chatId, "Укажи секунды (например: /localtimeout 60), 0 / off (убрать) или reset.", msg.message_id);
+          return;
+        }
+        await env.CHAT_KV.put(`local_timeout:${chatId}`, String(sec * 1000));
+        await tgSendSafe(env, chatId, `Таймаут локальной модели: ${sec} сек.`, msg.message_id);
         return;
       }
       if (cmd === "unmute") {
@@ -2424,13 +2765,13 @@ async function handleUpdate(update, env) {
           return;
         }
         if (parsed.permanent) {
-          await env.CHAT_KV.put(`mute:${chatId}`, "perm", { expirationTtl: 315360000 });
+          await env.CHAT_KV.put(`mute:${chatId}`, "perm", { expirationTtl: CONFIG.TTL_MUTE_PERM });
           await tgSendSafe(env, chatId, "Замучен навсегда. Размутить: /unmute", msg.message_id);
           return;
         }
         const untilTs = Date.now() + parsed.ms;
         await env.CHAT_KV.put(`mute:${chatId}`, String(untilTs), { expirationTtl: Math.max(60, Math.ceil(parsed.ms / 1000) + 60) });
-        const untilTime = new Intl.DateTimeFormat("ru-RU", { timeZone: TIMEZONE, hour: "2-digit", minute: "2-digit" }).format(new Date(untilTs));
+        const untilTime = new Intl.DateTimeFormat("ru-RU", { timeZone: CONFIG.TIMEZONE, hour: "2-digit", minute: "2-digit" }).format(new Date(untilTs));
         await tgSendSafe(env, chatId, `Замучен на ${formatDurationHuman(parsed.ms)} (до ${untilTime} МСК). Вернуть раньше: /unmute`, msg.message_id);
         return;
       }
@@ -2513,8 +2854,8 @@ async function handleUpdate(update, env) {
         if (!rawSnap) { await tgSendSafe(env, chatId, "Данные этого сохранения повреждены или удалены.", msg.message_id); return; }
         const snap = JSON.parse(rawSnap);
         await saveChatSnapshot(env, chatId, "Авто-слепок перед загрузкой");
-        await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: 604800 });
-        if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: 2592000 });
+        await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: CONFIG.TTL_HISTORY });
+        if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: CONFIG.TTL_SUMMARY });
         else await env.CHAT_KV.delete(`summary:${chatId}`);
         if (snap.prompt) await env.CHAT_KV.put(`prompt:${chatId}`, snap.prompt);
         if (Array.isArray(snap.skills)) await saveChatSkills(env, chatId, snap.skills);
@@ -2585,8 +2926,8 @@ async function handleUpdate(update, env) {
           return;
         }
         const num = parseInt(low, 10);
-        if (!Number.isFinite(num) || num < 2000 || num > 500000) {
-          await tgSendSafe(env, chatId, "Укажи число от 2000 до 500000 или /budget auto.", msg.message_id);
+        if (!Number.isFinite(num) || num < CONFIG.MIN_BUDGET || num > CONFIG.MAX_BUDGET) {
+          await tgSendSafe(env, chatId, `Укажи число от ${CONFIG.MIN_BUDGET} до ${CONFIG.MAX_BUDGET} или /budget auto.`, msg.message_id);
           return;
         }
         await env.CHAT_KV.put(`budget:${chatId}`, String(num));
@@ -2735,18 +3076,18 @@ async function handleUpdate(update, env) {
           if (hist[idx].role === "assistant" && idx > 0 && hist[idx - 1]?.role === "user") hist.splice(idx - 1, 2);
           else if (hist[idx].role === "user" && hist[idx + 1]?.role === "assistant") hist.splice(idx, 2);
           else hist.splice(idx, 1);
-          await env.CHAT_KV.put(histKey, JSON.stringify(hist), { expirationTtl: 604800 });
+          await env.CHAT_KV.put(histKey, JSON.stringify(hist), { expirationTtl: CONFIG.TTL_HISTORY });
           await tgSendSafe(env, chatId, "Удалил этот обмен сообщениями из памяти.", msg.message_id);
           return;
         }
-        const pairsToRemove = /^\d+$/.test(arg) ? Math.min(50, Math.max(1, parseInt(arg, 10))) : 1;
+        const pairsToRemove = /^\d+$/.test(arg) ? Math.min(CONFIG.FORGET_MAX_PAIRS, Math.max(1, parseInt(arg, 10))) : 1;
         let removedPairs = 0;
         for (let i = 0; i < pairsToRemove && hist.length > 0; i++) {
           if (hist[hist.length - 1]?.role === "assistant") hist.pop();
           if (hist[hist.length - 1]?.role === "user") hist.pop();
           removedPairs++;
         }
-        await env.CHAT_KV.put(histKey, JSON.stringify(hist), { expirationTtl: 604800 });
+        await env.CHAT_KV.put(histKey, JSON.stringify(hist), { expirationTtl: CONFIG.TTL_HISTORY });
         await tgSendSafe(env, chatId, removedPairs === 1 ? "Забыл последнее сообщение и мой ответ на него." : `Забыл последних обменов сообщениями: ${removedPairs}.`, msg.message_id);
         return;
       }
@@ -2754,7 +3095,7 @@ async function handleUpdate(update, env) {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
         if (!arg) {
           const curAuto = parseAutoChance(await env.CHAT_KV.get(`auto:${chatId}`));
-          await tgSendSafe(env, chatId, `Автономный режим: ${curAuto > 0 ? `включён (${curAuto}%, пауза ${AUTO_COOLDOWN_MS / 1000} сек)` : "выключен (0%)"}.\nВыбери частоту реакций:`, msg.message_id, {
+          await tgSendSafe(env, chatId, `Автономный режим: ${curAuto > 0 ? `включён (${curAuto}%, пауза ${CONFIG.AUTO_COOLDOWN_MS / 1000} сек)` : "выключен (0%)"}.Выбери частоту реакций:`, msg.message_id, {
             reply_markup: { inline_keyboard: [[
               { text: "Выкл", callback_data: "set_auto:0" },
               { text: "15%", callback_data: "set_auto:15" },
@@ -2774,7 +3115,7 @@ async function handleUpdate(update, env) {
         else if (/^\d{1,3}$/.test(lowArg)) newChance = Math.min(100, Math.max(0, parseInt(lowArg, 10)));
         if (newChance === null) { await tgSendSafe(env, chatId, "Укажи on, off или число от 0 до 100 (например: /auto 25).", msg.message_id); return; }
         await env.CHAT_KV.put(`auto:${chatId}`, String(newChance));
-        await tgSendSafe(env, chatId, newChance > 0 ? `Автономные реакции включены (шанс ${newChance}%, пауза ${AUTO_COOLDOWN_MS / 1000} сек).` : "Автономные реакции выключены.", msg.message_id);
+        await tgSendSafe(env, chatId, newChance > 0 ? `Автономные реакции включены (шанс ${newChance}%, пауза ${CONFIG.AUTO_COOLDOWN_MS / 1000} сек).` : "Автономные реакции выключены.", msg.message_id);
         return;
       }
       if (cmd === "memory") {
@@ -2797,9 +3138,7 @@ async function handleUpdate(update, env) {
         const summary = summaryRaw || "Пока пусто";
         const activeProvider = /^local:/i.test(selectedModel)
           ? `Локальный туннель (${localUrlVal ? "URL задан" : "URL не задан"}) → фолбэк: ${defaultModel}`
-          : shouldUseGoogleDirect(env, selectedModel)
-          ? "Google AI Studio (прямой)"
-          : "OpenRouter";
+          : getApiProviderLabel(env, selectedModel);
         const autoChance = parseAutoChance(autoRaw);
         const triggerNames = parseTriggerNames(namesRaw);
         const isMutedNow = muteVal === "perm" || Boolean(muteVal && Number(muteVal) > Date.now());
@@ -2837,11 +3176,7 @@ async function handleUpdate(update, env) {
           const chosenModel = (spaceIdx === -1 ? arg : arg.slice(0, spaceIdx)).trim();
           const trailingText = spaceIdx === -1 ? "" : arg.slice(spaceIdx).trim();
           if (env.CHAT_KV) await env.CHAT_KV.put(`model:${chatId}`, chosenModel);
-          const via = /^local:/i.test(chosenModel)
-            ? "Локальный туннель (с фолбэком в облако)"
-            : shouldUseGoogleDirect(env, chosenModel)
-            ? "Google AI Studio (прямой)"
-            : "OpenRouter";
+          const via = getApiProviderLabel(env, chosenModel);
           const nextBudget = await getTokenBudget(env, chosenModel, chatId);
           await tgSendSafe(env, chatId, `Модель изменена (только для этого чата): ${chosenModel}\nAPI: ${via}\nБюджет окна: ${nextBudget} токенов`, msg.message_id);
           if (!trailingText && !ownMedia) return;
@@ -2903,7 +3238,7 @@ async function handleUpdate(update, env) {
 
   if (isMuted && !isPrivate) {
     const { active } = fitHistoryToBudget(history, chatTokenBudget);
-    if (env.CHAT_KV) await env.CHAT_KV.put(`${storageKey}:${chatId}`, JSON.stringify(active), { expirationTtl: 604800 });
+    if (env.CHAT_KV) await env.CHAT_KV.put(`${storageKey}:${chatId}`, JSON.stringify(active), { expirationTtl: CONFIG.TTL_HISTORY });
     return;
   }
 
@@ -2915,15 +3250,15 @@ async function handleUpdate(update, env) {
     const now = Date.now();
     const canAutoReact =
       autoChance > 0 &&
-      cleanText.length >= 4 &&
-      now - lastAutoTs >= AUTO_COOLDOWN_MS &&
+      cleanText.length >= CONFIG.AUTONOMOUS_MIN_TEXT_LEN &&
+      now - lastAutoTs >= CONFIG.AUTO_COOLDOWN_MS &&
       Math.random() * 100 < autoChance;
     if (!canAutoReact) {
       const { active, evicted } = fitHistoryToBudget(history, chatTokenBudget);
       if (evicted.length > 0) {
         await compressEvictedHistory(env, chatId, selectedModel, longTermSummary, evicted, active, storageKey);
       } else if (env.CHAT_KV) {
-        await env.CHAT_KV.put(`${storageKey}:${chatId}`, JSON.stringify(active), { expirationTtl: 604800 });
+        await env.CHAT_KV.put(`${storageKey}:${chatId}`, JSON.stringify(active), { expirationTtl: CONFIG.TTL_HISTORY });
       }
       return;
     }
@@ -2962,18 +3297,17 @@ async function handleUpdate(update, env) {
       shouldAutoWebSearch(queryText, usesGoogleGrounding),
       replyText || prevUserMsg
     );
-    if (!isRawMode && env.CHAT_KV && (extractQueryStems(queryText).length > 0 || (env.AI && queryText.trim().length >= 4))) {
+    if (!isRawMode && env.CHAT_KV && (extractQueryStems(queryText).length > 0 || (env.AI && queryText.trim().length >= CONFIG.RAG_MIN_WORD_LEN))) {
       ragContext = await searchArchiveRag(env, chatId, queryText);
     }
   }
 
   const rosterBlock = !isPrivate ? formatRosterBlock(roster) : "";
 
-  // Анти-повтор: показываем модели начала её последних реплик, чтобы не открывала одинаково
   const lastAssistantLines = history
     .filter((m) => m.role === "assistant")
-    .slice(-3)
-    .map((m) => m.content.slice(0, 140));
+    .slice(-CONFIG.ANTI_REPEAT_LINES)
+    .map((m) => m.content.slice(0, CONFIG.ANTI_REPEAT_CHARS));
   const antiRepeatRule =
     lastAssistantLines.length >= 2
       ? `[Anti-repetition: your recent replies began with: ${lastAssistantLines.map((t) => `"${t}..."`).join(" | ")}. Do not repeat these phrasings or open the same way again.]`
@@ -3020,8 +3354,8 @@ async function handleUpdate(update, env) {
     const { active: contextMessages } = fitHistoryToBudget(history, chatTokenBudget);
     const cleanMessagesForApi = contextMessages.map((m, idx) => {
       if (idx === contextMessages.length - 1) {
-        const extra = [linksContext, contextNote].filter(Boolean).join("\n\n");
-        if (extra) return { role: m.role, content: `${m.content}\n\n${extra}` };
+        const extra = [linksContext, contextNote].filter(Boolean).join("\n");
+        if (extra) return { role: m.role, content: `${m.content}\n${extra}` };
       }
       return { role: m.role, content: m.content };
     });
@@ -3031,8 +3365,8 @@ async function handleUpdate(update, env) {
         notifyFallback: isDirectCall,
       });
     } catch (firstErr) {
-      if (/input_token_count|context.*length|too many tokens|maximum context/i.test(firstErr.message) && cleanMessagesForApi.length > 4) {
-        const compactMessages = cleanMessagesForApi.slice(-4);
+      if (/input_token_count|context.*length|too many tokens|maximum context|prompt tokens limit/i.test(firstErr.message) && cleanMessagesForApi.length > CONFIG.COMPACT_RETRY_MIN_MESSAGES) {
+        const compactMessages = cleanMessagesForApi.slice(-CONFIG.COMPACT_RETRY_KEEP);
         replyText = await callLLM(env, effectiveModel, fullSystemPrompt, compactMessages, mediaForApi, {
           chatId,
           notifyFallback: isDirectCall,
@@ -3048,7 +3382,7 @@ async function handleUpdate(update, env) {
 
   if (isAutonomousTrigger && (isError || /\[SKIP\]/i.test(replyText.trim()))) {
     const { active } = fitHistoryToBudget(history, chatTokenBudget);
-    if (env.CHAT_KV) await env.CHAT_KV.put(`${storageKey}:${chatId}`, JSON.stringify(active), { expirationTtl: 604800 });
+    if (env.CHAT_KV) await env.CHAT_KV.put(`${storageKey}:${chatId}`, JSON.stringify(active), { expirationTtl: CONFIG.TTL_HISTORY });
     return;
   }
 
@@ -3057,7 +3391,7 @@ async function handleUpdate(update, env) {
   }
 
   if (isAutonomousTrigger && env.CHAT_KV) {
-    await env.CHAT_KV.put(`last_auto:${chatId}`, String(Date.now()), { expirationTtl: 86400 });
+    await env.CHAT_KV.put(`last_auto:${chatId}`, String(Date.now()), { expirationTtl: CONFIG.TTL_LAST_AUTO });
   }
 
   const sentMsgId = await tgSendSafe(env, chatId, replyText, msg.message_id);
@@ -3068,7 +3402,7 @@ async function handleUpdate(update, env) {
     if (evicted.length > 0) {
       await compressEvictedHistory(env, chatId, selectedModel, longTermSummary, evicted, active, storageKey);
     } else if (env.CHAT_KV) {
-      await env.CHAT_KV.put(`${storageKey}:${chatId}`, JSON.stringify(active), { expirationTtl: 604800 });
+      await env.CHAT_KV.put(`${storageKey}:${chatId}`, JSON.stringify(active), { expirationTtl: CONFIG.TTL_HISTORY });
     }
   }
 }
