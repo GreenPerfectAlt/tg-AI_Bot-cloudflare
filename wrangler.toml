@@ -1,36 +1,51 @@
-name = "neko-worker"
+name = "tg-ai-bot-cloudflare"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 
-# Per-chat memory storage. Create the namespace first:
+# Per-chat memory and settings storage. Create the namespace first:
 #   wrangler kv namespace create CHAT_KV
 # then paste the returned id below.
 kv_namespaces = [
   { binding = "CHAT_KV", id = "PASTE_YOUR_KV_NAMESPACE_ID_HERE" }
 ]
 
-# Optional nightly auto-backup of active chats
+# Optional: enables local embeddings (@cf/baai/bge-m3) for hybrid RAG
+# and free Cloudflare Workers AI models (cf:@cf/...)
+[ai]
+binding = "AI"
+
+# Optional: nightly auto-backup of active chats into /saves
 # [triggers]
 # crons = ["0 0 * * *"]
 
 [vars]
 BOT_USERNAME = "your_bot_username"   # without @ — used to detect mentions and replies
 TOKEN_BUDGET = "24000"               # default active context window in tokens (overridable via /budget)
+MAX_OUTPUT_TOKENS = "2048"           # default max reply length (overridable via /maxtokens)
+MAX_MEDIA_MB = "15"                  # max attachment download size in MB (Telegram Bot API cap is 20)
 # MODEL = "gemma-4-31b-it"           # optional global default model
 # SYSTEM_PROMPT = "..."              # optional global default character prompt
-# AUDIO_MODEL = ""                   # optional model for voice/audio messages
-# VIDEO_MODEL = ""                   # optional model for video/GIF messages
+# IMAGE_MODEL = ""                   # optional dedicated model for images (overridable via /imagemodel)
+# AUDIO_MODEL = ""                   # optional dedicated model for voice/audio (overridable via /audiomodel)
+# VIDEO_MODEL = ""                   # optional dedicated model for video/GIF (overridable via /videomodel)
+# OPENROUTER_VIDEO = "false"         # set "true" if OpenRouter balance >= $1.00 for video input
+# OPENROUTER_FALLBACK_MODEL = ""     # optional fallback model on OpenRouter 429 rate limits
 # LOCAL_API_URL = ""                 # optional OpenAI-compatible tunnel URL for local: models
 # LOCAL_MODEL = ""                   # optional model name for local:default
+# LOCAL_AUDIO = "false"              # set "true" if your local server supports input_audio
+# LOCAL_VIDEO = "false"              # set "true" if your local server supports video
 
 # Secrets are never stored in this file. Set them with:
 #   wrangler secret put BOT_TOKEN
 #   wrangler secret put GEMINI_API_KEY       # Google AI Studio (AIza... / AQ....)
-#   wrangler secret put OPENROUTER_API_KEY   # fallback provider
-#   wrangler secret put TAVILY_API_KEY       # optional web search API key
+#   wrangler secret put OPENROUTER_API_KEY   # OpenRouter API key
+#   wrangler secret put TAVILY_API_KEY       # optional Tavily web search API key
+#   wrangler secret put LOCAL_API_KEY        # optional key for your local OpenAI-compatible server
 #
 # Deploy:
 #   wrangler deploy
 #
-# Then point Telegram at the worker:
-#   https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://<worker>.<subdomain>.workers.dev
+# Set Telegram webhook (with message_reaction enabled so the bot sees user reactions):
+#   curl -X POST "https://telegram.org<BOT_TOKEN>/setWebhook" \
+#     -H "Content-Type: application/json" \
+#     -d '{"url":"https://<worker>.<subdomain>.workers.dev","allowed_updates":["message","edited_message","callback_query","message_reaction"]}'
