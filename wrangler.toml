@@ -9,12 +9,12 @@ kv_namespaces = [
   { binding = "CHAT_KV", id = "PASTE_YOUR_KV_NAMESPACE_ID_HERE" }
 ]
 
-# Optional: enables local embeddings (@cf/baai/bge-m3) for hybrid RAG
-# and free Cloudflare Workers AI models (cf:@cf/...)
+# Enables local embeddings (@cf/baai/bge-m3) for hybrid RAG and free
+# Cloudflare Workers AI models (cf:@cf/...). Comment out if not needed.
 [ai]
 binding = "AI"
 
-# Optional: nightly auto-backup of active chats into /saves
+# Optional: nightly auto-backup of active chats into /saves (00:00 UTC = 03:00 MSK)
 # [triggers]
 # crons = ["0 0 * * *"]
 
@@ -30,10 +30,12 @@ MAX_MEDIA_MB = "15"                  # max attachment download size in MB (Teleg
 # VIDEO_MODEL = ""                   # optional dedicated model for video/GIF (overridable via /videomodel)
 # OPENROUTER_VIDEO = "false"         # set "true" if OpenRouter balance >= $1.00 for video input
 # OPENROUTER_FALLBACK_MODEL = ""     # optional fallback model on OpenRouter 429 rate limits
+# DISABLE_GOOGLE_SEARCH = "false"    # set "true" to disable native Gemini googleSearch tool
 # LOCAL_API_URL = ""                 # optional OpenAI-compatible tunnel URL for local: models
 # LOCAL_MODEL = ""                   # optional model name for local:default
+# LOCAL_TIMEOUT_MS = "0"             # local LLM timeout in ms (0 = disabled; overridable via /localtimeout)
 # LOCAL_AUDIO = "false"              # set "true" if your local server supports input_audio
-# LOCAL_VIDEO = "false"              # set "true" if your local server supports video
+# LOCAL_VIDEO = "false"              # set "true" if your local server supports video_url
 
 # Secrets are never stored in this file. Set them with:
 #   wrangler secret put BOT_TOKEN
@@ -46,6 +48,6 @@ MAX_MEDIA_MB = "15"                  # max attachment download size in MB (Teleg
 #   wrangler deploy
 #
 # Set Telegram webhook (with message_reaction enabled so the bot sees user reactions):
-#   curl -X POST "https://telegram.org<BOT_TOKEN>/setWebhook" \
+#   curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
 #     -H "Content-Type: application/json" \
 #     -d '{"url":"https://<worker>.<subdomain>.workers.dev","allowed_updates":["message","edited_message","callback_query","message_reaction"]}'
