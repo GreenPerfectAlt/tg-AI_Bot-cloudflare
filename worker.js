@@ -185,7 +185,7 @@ const DEFAULT_HELP_TEXT = `Мои возможности и команды (на
 • /search — принудительный веб-поиск актуальной информации в интернете без роли.
 • /tldr — краткий компактный пересказ видео YouTube, статьи или реплая без роли.
 • /raw — временный чистый режим без промпта (основной персонаж и память сохраняются).
-• /save, /saves, /load, /delsave — сохранение и загрузка слепков памяти и настроек с датами.
+• /save, /saves, /load, /renamesave, /pinsave, /delsave — сохранение, подпись, закреп и загрузка слепков памяти и настроек.
 • /rag — поиск фактов по всем сохранённым архивам и холодной истории чата.
 • /budget — лимит токенов активного окна; /maxtokens — лимит длины ответа.
 • /mute, /mute perm (навсегда), /unmute, /muteadmin — мут бота и назначение модератора (владельцем).
@@ -340,7 +340,7 @@ function prepareSafeTelegramHtml(text) {
     return `<a href="${escapeHtmlAttr(rawUrl)}">${label}</a>`;
   });
   tokens.forEach((html, idx) => {
-    working = working.replace(`\uE000T${idx}\uE001`, html);
+    working = working.replace(`\uE000T${idx}\uE001`, () => html);
   });
   const hasHtml = /<(b|i|u|s|code|pre|a|blockquote|tg-spoiler|tg-emoji)(\s|>)/i.test(working);
   return { text: working, hasHtml };
@@ -1261,15 +1261,22 @@ async function runScheduledNightlyBackup(env) {
   }
   for (const chatId of [...chatIds].slice(0, CONFIG.NIGHTLY_BACKUP_MAX_CHATS)) {
     try {
-      const rawHist = await env.CHAT_KV.get(`history:${chatId}`);
+      const [rawHist, rawSummary] = await Promise.all([
+        env.CHAT_KV.get(`history:${chatId}`),
+        env.CHAT_KV.get(`summary:${chatId}`),
+      ]);
       if (!rawHist) continue;
       const hist = JSON.parse(rawHist);
       if (!Array.isArray(hist) || hist.length < 2) continue;
       const fingerprint = `${hist.length}:${hist[hist.length - 1]?.content?.slice(0, 40) || ""}`;
       const lastSavedFp = await env.CHAT_KV.get(`last_autobackup_fp:${chatId}`);
       if (lastSavedFp === fingerprint) continue;
-      const saved = await saveChatSnapshot(env, chatId, `Автобэкап ${nowInfo.dateStr}`, true);
-      if (saved) await env.CHAT_KV.put(`last_autobackup_fp:${chatId}`, fingerprint, { expirationTtl: CONFIG.TTL_AUTOBACKUP_FP });
+      const autoLabel = buildAutoSaveLabel(hist, rawSummary || "");
+      const cronTitle = autoLabel ? `Ночной · ${autoLabel}` : `Автобэкап ${nowInfo.dateStr}`;
+      const saved = await saveChatSnapshot(env, chatId, cronTitle, { kind: "auto_cron" });
+      if (saved && !saved.error) {
+        await env.CHAT_KV.put(`last_autobackup_fp:${chatId}`, fingerprint, { expirationTtl: CONFIG.TTL_AUTOBACKUP_FP });
+      }
     } catch {}
   }
 }
@@ -1386,6 +1393,12 @@ function getApiProviderLabel(env, modelId) {
   return "OpenRouter";
 }
 
+function getCloudFallbackModel(env) {
+  const envModel = (env.MODEL || "").trim();
+  if (envModel && !/^(local|custom|cf):/i.test(envModel)) return envModel;
+  return hasValidGoogleKey(env) ? CONFIG.DEFAULT_MODEL_GOOGLE : CONFIG.DEFAULT_MODEL_OPENROUTER;
+}
+
 
 
 function supportsNativeGoogleSearch(env, modelId) {
@@ -1394,9 +1407,27 @@ function supportsNativeGoogleSearch(env, modelId) {
   return /^gemini-/i.test(modelId.trim());
 }
 
+async function ensureMediaBase64(env, mediaData) {
+  if (!mediaData || mediaData.base64 || !mediaData.directUrl) return mediaData;
+  const maxBytes = getMaxMediaBytes(env);
+  const fileRes = await fetchWithTimeout(mediaData.directUrl, {}, Math.max(CONFIG.WEB_FETCH_TIMEOUT_MS, 25000));
+  if (!fileRes.ok) throw new Error(`Ошибка скачивания медиа: HTTP ${fileRes.status}`);
+  const contentLen = parseInt(fileRes.headers.get("content-length") || "0", 10);
+  if (contentLen > maxBytes) {
+    throw new Error(`Файл превышает лимит ${Math.round(maxBytes / 1024 / 1024)} МБ`);
+  }
+  const buffer = await fileRes.arrayBuffer();
+  if (buffer.byteLength > maxBytes) {
+    throw new Error(`Файл превышает лимит ${Math.round(maxBytes / 1024 / 1024)} МБ`);
+  }
+  mediaData.base64 = arrayBufferToBase64(buffer);
+  return mediaData;
+}
+
 async function callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS, timeoutMs = CONFIG.LOCAL_TIMEOUT_MS) {
   const endpoint = normalizeLocalEndpoint(localUrl);
   const apiKey = (env.LOCAL_API_KEY || "sk-no-key-required").trim();
+  await ensureMediaBase64(env, mediaData);
   const mappedMessages = messages.map((m, idx) => {
     if (idx === messages.length - 1 && mediaData) {
       if (mediaData.kind === "image") {
@@ -1424,12 +1455,12 @@ async function callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt
           ],
         };
       }
-      if (mediaData.kind === "video" && mediaData.directUrl) {
+      if (mediaData.kind === "video" && mediaData.base64) {
         return {
           role: m.role,
           content: [
             { type: "text", text: m.content },
-            { type: "video_url", video_url: { url: mediaData.directUrl } },
+            { type: "video_url", video_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` } },
           ],
         };
       }
@@ -1457,20 +1488,7 @@ async function callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt
 
 async function callCloudLLM(env, selectedModel, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS) {
   const cleanModel = selectedModel.trim();
-  if (mediaData && !mediaData.base64 && mediaData.directUrl) {
-    const maxBytes = getMaxMediaBytes(env);
-    const fileRes = await fetchWithTimeout(mediaData.directUrl, {}, Math.max(CONFIG.WEB_FETCH_TIMEOUT_MS, 25000));
-    if (!fileRes.ok) throw new Error(`Ошибка скачивания медиа: HTTP ${fileRes.status}`);
-    const contentLen = parseInt(fileRes.headers.get("content-length") || "0", 10);
-    if (contentLen > maxBytes) {
-      throw new Error(`Файл превышает лимит ${Math.round(maxBytes / 1024 / 1024)} МБ`);
-    }
-    const buffer = await fileRes.arrayBuffer();
-    if (buffer.byteLength > maxBytes) {
-      throw new Error(`Файл превышает лимит ${Math.round(maxBytes / 1024 / 1024)} МБ`);
-    }
-    mediaData.base64 = arrayBufferToBase64(buffer);
-  }
+  await ensureMediaBase64(env, mediaData);
   if (shouldUseGoogleDirect(env, cleanModel)) {
     const isTranscribeOnly = /transcribe/i.test(cleanModel);
     const sourceMessages = isTranscribeOnly ? messages.slice(-1) : messages;
@@ -1721,6 +1739,7 @@ async function callCustomOpenAICompat(env, chatId, customModelName, systemPrompt
     throw new Error("Кастомный API не настроен. Задай через: /customapi https://groq.com | ВАШ_КЛЮЧ");
   }
   const endpoint = normalizeLocalEndpoint(cfg.url);
+  await ensureMediaBase64(env, mediaData);
   const mappedMessages = messages.map((m, idx) => {
     if (idx === messages.length - 1 && mediaData) {
       if (mediaData.kind === "image") {
@@ -1748,12 +1767,12 @@ async function callCustomOpenAICompat(env, chatId, customModelName, systemPrompt
           ],
         };
       }
-      if (mediaData.kind === "video") {
+      if (mediaData.kind === "video" && mediaData.base64) {
         return {
           role: m.role,
           content: [
             { type: "text", text: m.content },
-            { type: "video_url", video_url: { url: mediaData.directUrl } },
+            { type: "video_url", video_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` } },
           ],
         };
       }
@@ -1783,21 +1802,29 @@ async function callCustomOpenAICompat(env, chatId, customModelName, systemPrompt
 async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = null, options = {}) {
   const cleanModel = selectedModel.trim();
   const maxOut = await getMaxOutputTokens(env, options.chatId || null);
-  const cloudFallbackModel =
-    (env.MODEL && !/^local:/i.test(env.MODEL) ? env.MODEL.trim() : "") ||
-    (hasValidGoogleKey(env) ? CONFIG.DEFAULT_MODEL_GOOGLE : CONFIG.DEFAULT_MODEL_OPENROUTER);
+  const cloudFallbackModel = getCloudFallbackModel(env);
   if (/^cf:/i.test(cleanModel)) {
     const cfModelId = cleanModel.slice("cf:".length).trim();
     try {
       return await callCloudflareWorkersAI(env, cfModelId, systemPrompt, messages, mediaData, maxOut);
     } catch (cfErr) {
       if (/4006|daily free allocation|neurons/i.test(cfErr.message)) {
+        const envAudio = (env.AUDIO_MODEL || "").trim();
         const fbModel = mediaData?.kind === "audio"
-          ? ((env.AUDIO_MODEL && !/^cf:/i.test(env.AUDIO_MODEL) ? env.AUDIO_MODEL.trim() : "") ||
+          ? ((envAudio && !/^(cf|local|custom):/i.test(envAudio) ? envAudio : "") ||
              (hasValidGoogleKey(env) ? CONFIG.DEFAULT_AUDIO_MODEL_GOOGLE : CONFIG.DEFAULT_AUDIO_MODEL_OPENROUTER))
           : cloudFallbackModel;
         const fbSystem = systemPrompt || "Transcribe this audio accurately in its original language without adding extra comments.";
-        return await callCloudLLM(env, fbModel, fbSystem, messages, mediaData, maxOut);
+        try {
+          const fbAns = await callCloudLLM(env, fbModel, fbSystem, messages, mediaData, maxOut);
+          if (options.notifyFallback) {
+            const safeCfErr = String(cfErr.message || "").replace(/[\*\[\]\r\n]+/g, " ").trim().slice(0, 120);
+            return `${fbAns}\n\n☁️ *[Workers AI (${cfModelId}) упал (${safeCfErr}) — ответ через ${fbModel}]*`;
+          }
+          return fbAns;
+        } catch (fbErr) {
+          throw new Error(`Workers AI (${cfModelId}): ${cfErr.message} → фолбэк ${fbModel}: ${fbErr.message}`);
+        }
       }
       throw cfErr;
     }
@@ -2072,14 +2099,119 @@ async function getSavesIndex(env, chatId) {
   }
 }
 
-async function saveChatSnapshot(env, chatId, titleArg, isAuto = false) {
+function sanitizeSaveLabel(raw, maxLen = CONFIG.SAVE_TITLE_MAX_LEN) {
+  const clean = String(raw || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (!clean) return "";
+  return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trimEnd()}…` : clean;
+}
+
+function inferSaveKind(entry) {
+  if (entry?.kind) return entry.kind;
+  const title = String(entry?.title || "").toLowerCase();
+  if (title.includes("перед загрузкой") || title.includes("авто-слепок")) return "auto_preload";
+  if (title.includes("автобэкап") || title.includes("ночной") || title.includes("cron")) return "auto_cron";
+  return entry?.auto ? "auto_cron" : "manual";
+}
+
+function formatSaveIcon(entry) {
+  if (entry?.pinned) return "📌";
+  const kind = inferSaveKind(entry);
+  if (kind === "auto_cron") return "🌙";
+  if (kind === "auto_preload") return "🛡";
+  return "📝";
+}
+
+function formatShortAuthor(userObj) {
+  if (!userObj) return "";
+  if (userObj.username) return `@${userObj.username}`;
+  return String(userObj.first_name || "").trim().slice(0, 24);
+}
+
+function formatShortModel(modelId) {
+  const clean = String(modelId || "").trim();
+  if (!clean) return "";
+  const noPrefix = clean.replace(/^(custom|cf|local):/i, "");
+  const name = noPrefix.includes("/") ? noPrefix.split("/").pop() : noPrefix;
+  return name.slice(0, 24);
+}
+
+function buildAutoSaveLabel(history = [], summary = "") {
+  const summaryLine = String(summary || "")
+    .split("\n")
+    .map((line) => line.replace(/^[-•*\d.)\s]+/, "").trim())
+    .find((line) => line.length >= 6);
+  if (summaryLine) return sanitizeSaveLabel(summaryLine, 42);
+  for (let i = history.length - 1; i >= 0; i--) {
+    const item = history[i];
+    if (item?.role === "user" && item?.content) {
+      if (/^\[Система:/i.test(item.content)) continue;
+      const cleaned = item.content.replace(/^\[[^\]]+\]:\s*/, "");
+      if (cleaned.length >= 3) return sanitizeSaveLabel(cleaned, 42);
+    }
+  }
+  return "";
+}
+
+function formatSaveEntryLine(entry, index) {
+  const icon = formatSaveIcon(entry);
+  const label = sanitizeSaveLabel(entry?.title || "Без названия", CONFIG.SAVE_TITLE_MAX_LEN);
+  const meta = [`${entry?.msgCount ?? 0} сообщ.`];
+  if (entry?.author) meta.push(entry.author);
+  if (entry?.model) meta.push(formatShortModel(entry.model));
+  return `${index + 1}. ${icon} [${entry.dateStr} ${entry.timeStr}] «${label}» (${meta.join(" · ")})`;
+}
+
+function formatSaveButtonLabel(entry, prefix = "") {
+  const icon = formatSaveIcon(entry);
+  const title = sanitizeSaveLabel(entry?.title || "Без названия", 28);
+  const head = prefix ? `${prefix} ${icon}` : icon;
+  return `${head} [${entry.dateStr} ${entry.timeStr}] ${title}`;
+}
+
+function buildSavesKeyboard(idx, mode, page = 0, pageSize = 10) {
+  const isDel = mode === "del";
+  const prefix = isDel ? "🗑" : "📂";
+  const cbPrefix = isDel ? "del_snap" : "load_snap";
+  const ordered = [
+    ...idx.filter((s) => s.pinned).reverse(),
+    ...idx.filter((s) => !s.pinned).reverse(),
+  ];
+  const totalPages = Math.max(1, Math.ceil(ordered.length / pageSize));
+  const safePage = Math.min(Math.max(0, page), totalPages - 1);
+  const slice = ordered.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const rows = slice.map((s) => [{ text: formatSaveButtonLabel(s, prefix), callback_data: `${cbPrefix}:${s.id}` }]);
+  if (totalPages > 1) {
+    const nav = [];
+    if (safePage > 0) nav.push({ text: "◀️", callback_data: `saves_pg:${mode}:${safePage - 1}` });
+    nav.push({ text: `${safePage + 1}/${totalPages}`, callback_data: "saves_pg:noop" });
+    if (safePage < totalPages - 1) nav.push({ text: "▶️", callback_data: `saves_pg:${mode}:${safePage + 1}` });
+    rows.push(nav);
+  }
+  return rows;
+}
+
+async function saveChatSnapshot(env, chatId, titleArg, options = {}) {
+  const opts =
+    typeof options === "boolean"
+      ? { isAuto: options, kind: options ? "auto_cron" : "manual" }
+      : options || {};
+  const kind = opts.kind || (opts.isAuto ? "auto_cron" : "manual");
+  const isAuto = kind !== "manual";
+  const author = sanitizeSaveLabel(opts.author || "", 28);
+  const pinned = Boolean(opts.pinned);
+
   const nowInfo = getNowInfo();
   const idx = await getSavesIndex(env, chatId);
+  const isAutoEntry = (s) => inferSaveKind(s) !== "manual";
+
   if (isAuto) {
-    const autoCount = idx.filter((s) => s.auto).length;
+    const autoCount = idx.filter(isAutoEntry).length;
     const autoCap = Math.floor(CONFIG.MAX_SAVES_PER_CHAT / 2);
     if (autoCount >= autoCap) {
-      const oldestAuto = idx.findIndex((s) => s.auto);
+      const oldestAuto = idx.findIndex((s) => !s.pinned && isAutoEntry(s));
       if (oldestAuto !== -1) {
         const [removed] = idx.splice(oldestAuto, 1);
         if (removed?.id) await env.CHAT_KV.delete(`save:${chatId}:${removed.id}`);
@@ -2087,13 +2219,14 @@ async function saveChatSnapshot(env, chatId, titleArg, isAuto = false) {
     }
   }
   while (idx.length >= CONFIG.MAX_SAVES_PER_CHAT) {
-    const oldestAuto = idx.findIndex((s) => s.auto);
-    if (isAuto && oldestAuto === -1) return null; // не затираем ручные слепки автобэкапом
-    const [removed] = idx.splice(oldestAuto !== -1 ? oldestAuto : 0, 1);
+    const oldestAuto = idx.findIndex((s) => !s.pinned && isAutoEntry(s));
+    if (isAuto && oldestAuto === -1) return null;
+    const removeAt = oldestAuto !== -1 ? oldestAuto : idx.findIndex((s) => !s.pinned);
+    if (removeAt === -1) return { error: "all_pinned" };
+    const [removed] = idx.splice(removeAt, 1);
     if (removed?.id) await env.CHAT_KV.delete(`save:${chatId}:${removed.id}`);
   }
-  const slotId = `${Date.now().toString(36)}`;
-  const cleanTitle = titleArg ? titleArg.slice(0, CONFIG.SAVE_TITLE_MAX_LEN) : `Снимок ${nowInfo.timeStr}`;
+
   const [rawHist, summary, prompt, skills, muteAdmin, names, model, videoModel, audioModel, imageModel, budget, maxout, auto, selfedit] = await Promise.all([
     env.CHAT_KV.get(`history:${chatId}`),
     env.CHAT_KV.get(`summary:${chatId}`),
@@ -2110,11 +2243,21 @@ async function saveChatSnapshot(env, chatId, titleArg, isAuto = false) {
     env.CHAT_KV.get(`auto:${chatId}`),
     env.CHAT_KV.get(`selfedit:${chatId}`),
   ]);
+
   let history = [];
   try { if (rawHist) history = JSON.parse(rawHist); } catch {}
+
+  const autoLabel = !titleArg ? buildAutoSaveLabel(history, summary) : "";
+  const cleanTitle = sanitizeSaveLabel(titleArg || autoLabel || `Снимок ${nowInfo.timeStr}`, CONFIG.SAVE_TITLE_MAX_LEN);
+  const slotId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 4)}`;
+
   const payload = {
     id: slotId,
     title: cleanTitle,
+    kind,
+    ...(author ? { author } : {}),
+    ...(pinned ? { pinned: true } : {}),
+    ...(isAuto ? { auto: true } : {}),
     dateStr: nowInfo.dateStr,
     timeStr: nowInfo.timeStr,
     createdAt: nowInfo.ts,
@@ -2137,18 +2280,37 @@ async function saveChatSnapshot(env, chatId, titleArg, isAuto = false) {
   idx.push({
     id: slotId,
     title: cleanTitle,
+    kind,
+    ...(author ? { author } : {}),
+    ...(pinned ? { pinned: true } : {}),
+    ...(model ? { model } : {}),
     dateStr: nowInfo.dateStr,
     timeStr: nowInfo.timeStr,
     msgCount: history.length,
     ...(isAuto ? { auto: true } : {}),
   });
   await env.CHAT_KV.put(`saves_idx:${chatId}`, JSON.stringify(idx));
-  return { slotId, title: cleanTitle, dateStr: nowInfo.dateStr, timeStr: nowInfo.timeStr, msgCount: history.length };
+  return {
+    slotId,
+    title: cleanTitle,
+    kind,
+    author,
+    pinned,
+    model: model || "",
+    dateStr: nowInfo.dateStr,
+    timeStr: nowInfo.timeStr,
+    msgCount: history.length,
+  };
 }
 
 async function restoreChatSnapshot(env, chatId, snap) {
-  await saveChatSnapshot(env, chatId, "Авто-слепок перед загрузкой", true);
-  await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: CONFIG.TTL_HISTORY });
+  const preloadTitle = `Перед загрузкой: ${sanitizeSaveLabel(snap.title || "снимок", 35)}`;
+  await saveChatSnapshot(env, chatId, preloadTitle, { kind: "auto_preload" });
+  await Promise.all([
+    env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: CONFIG.TTL_HISTORY }),
+    env.CHAT_KV.delete(`rawmode:${chatId}`),
+    env.CHAT_KV.delete(`raw_history:${chatId}`),
+  ]);
   if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: CONFIG.TTL_SUMMARY });
   else await env.CHAT_KV.delete(`summary:${chatId}`);
   if (snap.prompt) await env.CHAT_KV.put(`prompt:${chatId}`, snap.prompt);
@@ -2230,7 +2392,9 @@ async function searchArchiveRag(env, chatId, queryText) {
     } catch {}
   }
 
-  const recentSlots = idx.slice(-CONFIG.RAG_RECENT_SLOTS).reverse();
+  const pinnedSlots = idx.filter((s) => s.pinned).reverse();
+  const recentUnpinned = idx.filter((s) => !s.pinned).reverse();
+  const recentSlots = [...pinnedSlots, ...recentUnpinned].slice(0, CONFIG.RAG_RECENT_SLOTS);
   if (recentSlots.length === 0 && autoChunks.length === 0) return "";
 
   const hasVectors = autoChunks.some((c) => c.qVec || c.embedding);
@@ -2361,7 +2525,12 @@ async function searchArchiveRag(env, chatId, queryText) {
 }
 
 async function applySelfModifications(env, chatId, rawReply, currentSkills, currentNames, userId = null) {
-  let cleaned = rawReply;
+  const codeBlocks = [];
+  let cleaned = rawReply.replace(/```[\s\S]*?```/g, (block) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(block);
+    return `\uE010C${idx}\uE011`;
+  });
   const notes = [];
   let skills = [...currentSkills];
   let skillsChanged = false;
@@ -2422,6 +2591,9 @@ async function applySelfModifications(env, chatId, rawReply, currentSkills, curr
     notes.push("добавлено имя отклика");
     cleaned = cleaned.replace(nameRegex, "");
   }
+  codeBlocks.forEach((block, idx) => {
+    cleaned = cleaned.replace(`\uE010C${idx}\uE011`, () => block);
+  });
   cleaned = cleaned.replace(/(?:\n[ \t]*(?:[-*•⚙️]+|`{1,3})[ \t]*)+$/g, "").replace(/\n{3,}/g, "\n").trim();
   if (notes.length > 0) {
     const badge = `\`⚙️ [Самообновление: ${notes.join(", ")}]\``;
@@ -2562,28 +2734,40 @@ async function executePromptCommand(env, chatId, messageId, arg, wipeMemoryToo) 
   if (arg.toLowerCase() === "reset") {
     await env.CHAT_KV.delete(`prompt:${chatId}`);
     if (wipeMemoryToo) {
-      await env.CHAT_KV.delete(`history:${chatId}`);
-      await env.CHAT_KV.delete(`summary:${chatId}`);
-      await env.CHAT_KV.delete(`auto_rag:${chatId}`);
+      await Promise.all([
+        env.CHAT_KV.delete(`history:${chatId}`),
+        env.CHAT_KV.delete(`summary:${chatId}`),
+        env.CHAT_KV.delete(`auto_rag:${chatId}`),
+        env.CHAT_KV.delete(`raw_history:${chatId}`),
+        env.CHAT_KV.delete(`rawmode:${chatId}`),
+      ]);
     }
     await tgSendSafe(
       env,
       chatId,
-      wipeMemoryToo ? "Промпт сброшен на стандартный, память и авто-RAG очищены." : "Системный промпт сброшен на стандартный.",
+      wipeMemoryToo
+        ? "Промпт сброшен на стандартный; память, /raw и авто-RAG очищены (навыки /skills и архивы /saves сохранены)."
+        : "Системный промпт сброшен на стандартный.",
       messageId
     );
     return;
   }
   await env.CHAT_KV.put(`prompt:${chatId}`, arg);
   if (wipeMemoryToo) {
-    await env.CHAT_KV.delete(`history:${chatId}`);
-    await env.CHAT_KV.delete(`summary:${chatId}`);
-    await env.CHAT_KV.delete(`auto_rag:${chatId}`);
+    await Promise.all([
+      env.CHAT_KV.delete(`history:${chatId}`),
+      env.CHAT_KV.delete(`summary:${chatId}`),
+      env.CHAT_KV.delete(`auto_rag:${chatId}`),
+      env.CHAT_KV.delete(`raw_history:${chatId}`),
+      env.CHAT_KV.delete(`rawmode:${chatId}`),
+    ]);
   }
   await tgSendSafe(
     env,
     chatId,
-    wipeMemoryToo ? "Системный промпт заменён целиком, старая память и авто-RAG очищены." : "Системный промпт целиком обновлён.",
+    wipeMemoryToo
+      ? "Системный промпт заменён целиком; старая память, /raw и авто-RAG очищены (навыки /skills и архивы /saves сохранены)."
+      : "Системный промпт целиком обновлён.",
     messageId
   );
 }
@@ -2732,8 +2916,12 @@ async function handleUpdate(update, env) {
       });
       return;
     }
-    if (data.startsWith("set_mm:")) {
-      const rest = data.slice("set_mm:".length);
+	if (data.startsWith("set_mm:")) {
+		if (!(await canManageMute(env, chatId, userId))) {
+		  await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Менять медиа-модель может только владелец или назначенный модератор.", show_alert: true });
+		  return;
+		}
+		const rest = data.slice("set_mm:".length);
       const sepIdx = rest.indexOf(":");
       const shortKey = rest.slice(0, sepIdx);
       const chosen = rest.slice(sepIdx + 1).trim();
@@ -2765,9 +2953,12 @@ async function handleUpdate(update, env) {
       }
       return;
     }
-    if (data.startsWith("set_budget:")) {
-
-      const val = data.slice("set_budget:".length).trim();
+	if (data.startsWith("set_budget:")) {
+		if (!(await canManageMute(env, chatId, userId))) {
+		  await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Менять бюджет памяти может только владелец или назначенный модератор.", show_alert: true });
+		  return;
+		}
+		const val = data.slice("set_budget:".length).trim();
       if (val === "auto") {
         await env.CHAT_KV.delete(`budget:${chatId}`);
         const defaultB = await getTokenBudget(env, null, chatId);
@@ -2791,8 +2982,12 @@ async function handleUpdate(update, env) {
       }
       return;
     }
-    if (data.startsWith("set_maxout:")) {
-      const val = data.slice("set_maxout:".length).trim();
+	if (data.startsWith("set_maxout:")) {
+		if (!(await canManageMute(env, chatId, userId))) {
+		  await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Менять лимит ответа может только владелец или назначенный модератор.", show_alert: true });
+		  return;
+		}
+		const val = data.slice("set_maxout:".length).trim();
       if (val === "reset") {
         await env.CHAT_KV.delete(`maxout:${chatId}`);
         const def = await getMaxOutputTokens(env, chatId);
@@ -2827,8 +3022,12 @@ async function handleUpdate(update, env) {
       await tgApi(env, "editMessageText", { chat_id: chatId, message_id: msgId, text: "Локальный URL туннеля для этого чата удалён." });
       return;
     }
-    if (data.startsWith("set_raw:")) {
-      const mode = data.slice("set_raw:".length);
+	if (data.startsWith("set_raw:")) {
+		if (!(await canManageMute(env, chatId, userId))) {
+		  await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Переключать /raw может только владелец или назначенный модератор.", show_alert: true });
+		  return;
+		}
+		const mode = data.slice("set_raw:".length);
       if (mode === "on") {
         await env.CHAT_KV.put(`rawmode:${chatId}`, "on");
         await env.CHAT_KV.delete(`raw_history:${chatId}`);
@@ -2885,8 +3084,12 @@ async function handleUpdate(update, env) {
       }
       return;
     }
-    if (data.startsWith("set_auto:")) {
-      const val = parseAutoChance(data.slice("set_auto:".length));
+	if (data.startsWith("set_auto:")) {
+		if (!(await canManageMute(env, chatId, userId))) {
+		  await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Менять автореакции может только владелец или назначенный модератор.", show_alert: true });
+		  return;
+		}
+		const val = parseAutoChance(data.slice("set_auto:".length));
       await env.CHAT_KV.put(`auto:${chatId}`, String(val));
       await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: val > 0 ? `Шанс ${val}%` : "Выключено" });
       await tgApi(env, "editMessageText", {
@@ -2898,8 +3101,12 @@ async function handleUpdate(update, env) {
       });
       return;
     }
-    if (data.startsWith("set_selfedit:")) {
-      const mode = data.slice("set_selfedit:".length);
+	if (data.startsWith("set_selfedit:")) {
+		if (!(await canManageMute(env, chatId, userId))) {
+		  await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Менять самообучение может только владелец или назначенный модератор.", show_alert: true });
+		  return;
+		}
+		const mode = data.slice("set_selfedit:".length);
       if (mode === "off") {
         await env.CHAT_KV.put(`selfedit:${chatId}`, "off");
         await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Выключено" });
@@ -2930,6 +3137,31 @@ async function handleUpdate(update, env) {
         await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Сброшено" });
         await tgApi(env, "editMessageText", { chat_id: chatId, message_id: msgId, text: "Текст /help сброшен на стандартный." });
       }
+      return;
+    }
+    if (data.startsWith("saves_pg:")) {
+      if (data === "saves_pg:noop") {
+        await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id });
+        return;
+      }
+      if (!(await canManageMute(env, chatId, userId))) {
+        await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Управлять архивами может только владелец или назначенный модератор.", show_alert: true });
+        return;
+      }
+      const [, mode, pageStr] = data.split(":");
+      const idx = await getSavesIndex(env, chatId);
+      if (idx.length === 0) {
+        await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Сохранений больше нет", show_alert: true });
+        return;
+      }
+      const page = parseInt(pageStr, 10) || 0;
+      const keyboard = buildSavesKeyboard(idx, mode === "del" ? "del" : "load", page);
+      await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id });
+      await tgApi(env, "editMessageReplyMarkup", {
+        chat_id: chatId,
+        message_id: msgId,
+        reply_markup: { inline_keyboard: keyboard },
+      });
       return;
     }
     if (data.startsWith("load_snap:")) {
@@ -2975,8 +3207,12 @@ async function handleUpdate(update, env) {
       });
       return;
     }
-    if (data.startsWith("del_skill:")) {
-      const target = data.slice("del_skill:".length);
+	if (data.startsWith("del_skill:")) {
+		if (!(await canManageMute(env, chatId, userId))) {
+		  await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Удалять навыки может только владелец или назначенный модератор.", show_alert: true });
+		  return;
+		}
+		const target = data.slice("del_skill:".length);
       if (target === "all") {
         await env.CHAT_KV.delete(`skills:${chatId}`);
         await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Все навыки удалены" });
@@ -3105,7 +3341,11 @@ async function handleUpdate(update, env) {
         if (pending.cmd === "ask") { await executeAskCommand(env, chatId, msg, selectedModel, cleanText, ownMedia, replyMedia); return; }
         if (pending.cmd === "tldr") { await executeTldrCommand(env, chatId, msg, selectedModel, cleanText); return; }
         if (pending.cmd === "search" && cleanText) { await executeAskCommand(env, chatId, msg, selectedModel, `погугли ${cleanText}`, ownMedia, replyMedia); return; }
-        if (pending.cmd === "prompt" && cleanText) { await executePromptCommand(env, chatId, msg.message_id, cleanText, false); return; }
+        if (pending.cmd === "prompt" && cleanText) {
+		if (!(await canManageMute(env, chatId, userId))) { await tgSendSafe(env, chatId, "Менять системный промпт может только владелец или назначенный модератор.", msg.message_id); return; }
+				await executePromptCommand(env, chatId, msg.message_id, cleanText, false);
+				return;
+			  }
         if (pending.cmd === "reprompt" && cleanText) {
           if (!(await canManageMute(env, chatId, userId))) { await tgSendSafe(env, chatId, "Замена промпта с очисткой памяти доступна только владельцу или модератору.", msg.message_id); return; }
           await executePromptCommand(env, chatId, msg.message_id, cleanText, true);
@@ -3175,7 +3415,11 @@ async function handleUpdate(update, env) {
           );
           return;
         }
-        if (arg.toLowerCase() === "reset" || arg.toLowerCase() === "off") {
+        if (!(await canManageMute(env, chatId, userId))) {
+        await tgSendSafe(env, chatId, "Менять лимит ответа может только владелец или назначенный модератор.", msg.message_id);
+        return;
+      }
+      if (arg.toLowerCase() === "reset" || arg.toLowerCase() === "off") {
           await env.CHAT_KV.delete(`maxout:${chatId}`);
           await tgSendSafe(env, chatId, `Лимит длины ответа сброшен на стандартный (${await getMaxOutputTokens(env, chatId)} токенов).`, msg.message_id);
           return;
@@ -3260,6 +3504,8 @@ async function handleUpdate(update, env) {
           "save - Сохранить слепок памяти и настроек",
           "saves - Список сохранённых слепков памяти",
           "load - Загрузить слепок памяти (владелец / модератор)",
+          "renamesave - Переименовать слепок памяти (владелец / модератор)",
+          "pinsave - Закрепить или открепить слепок памяти (владелец / модератор)",
           "delsave - Удалить слепок памяти (владелец / модератор)",
           "rag - Поиск по архивам и холодной истории чата",
           "ask - Разовый ответ чистого ИИ без роли",
@@ -3458,7 +3704,13 @@ async function handleUpdate(update, env) {
       if (cmd === "raw" || cmd === "pure") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
         const low = arg.toLowerCase();
-        if (low === "on" || low === "вкл" || low === "1") {
+      if (low === "on" || low === "вкл" || low === "1" || low === "off" || low === "выкл" || low === "0") {
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Переключать /raw может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
+      }
+      if (low === "on" || low === "вкл" || low === "1") {
           await env.CHAT_KV.put(`rawmode:${chatId}`, "on");
           await env.CHAT_KV.delete(`raw_history:${chatId}`);
           await tgSendSafe(env, chatId, "Включён временный чистый режим (/raw on): промпт персонажа и его память заморожены. Вернуть: /raw off", msg.message_id);
@@ -3481,16 +3733,114 @@ async function handleUpdate(update, env) {
       }
       if (cmd === "save") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
-        const saved = await saveChatSnapshot(env, chatId, arg);
-        await tgSendSafe(env, chatId, `Сохранено в архив:\n• Дата: ${saved.dateStr} (${saved.timeStr})\n• Название: «${saved.title}»\n• Сообщений в слепке: ${saved.msgCount}\n\nЗагрузить позже: /load`, msg.message_id);
+        const saved = await saveChatSnapshot(env, chatId, arg, {
+          kind: "manual",
+          author: formatShortAuthor(msg.from),
+        });
+        if (!saved || saved.error === "all_pinned") {
+          await tgSendSafe(
+            env,
+            chatId,
+            `Лимит сохранений (${CONFIG.MAX_SAVES_PER_CHAT}) заполнен закреплёнными 📌 слепками. Открепи (/pinsave) или удали (/delsave) один из них.`,
+            msg.message_id
+          );
+          return;
+        }
+        await tgSendSafe(
+          env,
+          chatId,
+          `Сохранено в архив:\n• Тип: ${formatSaveIcon(saved)} ручной\n• Дата: ${saved.dateStr} (${saved.timeStr})\n• Название: «${saved.title}»${saved.author ? `\n• Автор: ${saved.author}` : ""}\n• Сообщений в слепке: ${saved.msgCount}\n\nСписок: /saves · Переименовать: /renamesave · Закрепить: /pinsave`,
+          msg.message_id
+        );
         return;
       }
       if (cmd === "saves") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
         const idx = await getSavesIndex(env, chatId);
-        if (idx.length === 0) { await tgSendSafe(env, chatId, "В этом чате пока нет сохранений. Создать: /save", msg.message_id); return; }
-        const lines = idx.map((s, i) => `${i + 1}. [${s.dateStr} ${s.timeStr}] «${s.title}» (${s.msgCount} сообщ.)`);
-        await tgSendSafe(env, chatId, `Сохранённые точки памяти этого чата:\n\n${lines.join("\n")}\n\nНажми /load чтобы выбрать кнопкой.`, msg.message_id);
+        if (idx.length === 0) { await tgSendSafe(env, chatId, "В этом чате пока нет сохранений. Создать: /save название", msg.message_id); return; }
+        const lines = idx.map((s, i) => formatSaveEntryLine(s, i));
+        await tgSendSafe(
+          env,
+          chatId,
+          `Сохранённые точки памяти (${idx.length}/${CONFIG.MAX_SAVES_PER_CHAT}):\n\n${lines.join("\n")}\n\n📌 закреп · 📝 ручной · 🌙 ночной · 🛡 перед загрузкой\n/load — загрузить · /renamesave N текст · /pinsave N`,
+          msg.message_id
+        );
+        return;
+      }
+      if (cmd === "renamesave") {
+        if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Переименовывать архивы может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
+        const sp = arg.search(/\s/);
+        if (sp === -1) {
+          await tgSendSafe(env, chatId, "Формат: /renamesave 2 Новое название (номер или id из /saves).", msg.message_id);
+          return;
+        }
+        const targetQuery = arg.slice(0, sp).trim();
+        const newTitle = sanitizeSaveLabel(arg.slice(sp).trim(), CONFIG.SAVE_TITLE_MAX_LEN);
+        if (!newTitle) {
+          await tgSendSafe(env, chatId, "Укажи непустое название.", msg.message_id);
+          return;
+        }
+        const idx = await getSavesIndex(env, chatId);
+        const target = findSaveEntry(idx, targetQuery);
+        if (!target) {
+          await tgSendSafe(env, chatId, `Сохранение «${targetQuery}» не найдено. Список: /saves`, msg.message_id);
+          return;
+        }
+        target.title = newTitle;
+        const ops = [env.CHAT_KV.put(`saves_idx:${chatId}`, JSON.stringify(idx))];
+        const rawSnap = await env.CHAT_KV.get(`save:${chatId}:${target.id}`);
+        if (rawSnap) {
+          try {
+            const snap = JSON.parse(rawSnap);
+            snap.title = newTitle;
+            ops.push(env.CHAT_KV.put(`save:${chatId}:${target.id}`, JSON.stringify(snap)));
+          } catch {}
+        }
+        await Promise.all(ops);
+        await tgSendSafe(env, chatId, `Переименовано: ${formatSaveIcon(target)} «${newTitle}»`, msg.message_id);
+        return;
+      }
+      if (cmd === "pinsave") {
+        if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Закреплять архивы может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
+        if (!arg) {
+          await tgSendSafe(env, chatId, "Формат: /pinsave 2 (номер или id из /saves — переключит закреп 📌).", msg.message_id);
+          return;
+        }
+        const idx = await getSavesIndex(env, chatId);
+        const target = findSaveEntry(idx, arg);
+        if (!target) {
+          await tgSendSafe(env, chatId, `Сохранение «${arg}» не найдено. Список: /saves`, msg.message_id);
+          return;
+        }
+        if (target.pinned) delete target.pinned;
+        else target.pinned = true;
+        const ops = [env.CHAT_KV.put(`saves_idx:${chatId}`, JSON.stringify(idx))];
+        const rawSnap = await env.CHAT_KV.get(`save:${chatId}:${target.id}`);
+        if (rawSnap) {
+          try {
+            const snap = JSON.parse(rawSnap);
+            if (target.pinned) snap.pinned = true;
+            else delete snap.pinned;
+            ops.push(env.CHAT_KV.put(`save:${chatId}:${target.id}`, JSON.stringify(snap)));
+          } catch {}
+        }
+        await Promise.all(ops);
+        await tgSendSafe(
+          env,
+          chatId,
+          target.pinned
+            ? `📌 Слепок «${target.title}» закреплён (защищён от автовытеснения).`
+            : `Закреп снят со слепка «${target.title}».`,
+          msg.message_id
+        );
         return;
       }
       if (cmd === "load") {
@@ -3502,7 +3852,7 @@ async function handleUpdate(update, env) {
         const idx = await getSavesIndex(env, chatId);
         if (idx.length === 0) { await tgSendSafe(env, chatId, "В этом чате пока нет сохранений.", msg.message_id); return; }
         if (!arg) {
-          const keyboard = idx.slice(-10).reverse().map((s) => [{ text: `📂 [${s.dateStr} ${s.timeStr}] ${s.title}`, callback_data: `load_snap:${s.id}` }]);
+          const keyboard = buildSavesKeyboard(idx, "load", 0);
           await tgSendSafe(env, chatId, "Выбери сохранённую ветку для загрузки:", msg.message_id, { reply_markup: { inline_keyboard: keyboard } });
           return;
         }
@@ -3524,7 +3874,7 @@ async function handleUpdate(update, env) {
         const idx = await getSavesIndex(env, chatId);
         if (idx.length === 0) { await tgSendSafe(env, chatId, "В этом чате нет сохранений.", msg.message_id); return; }
         if (!arg) {
-          const keyboard = idx.slice(-10).reverse().map((s) => [{ text: `🗑 [${s.dateStr} ${s.timeStr}] ${s.title}`, callback_data: `del_snap:${s.id}` }]);
+          const keyboard = buildSavesKeyboard(idx, "del", 0);
           await tgSendSafe(env, chatId, "Выбери сохранение для удаления:", msg.message_id, { reply_markup: { inline_keyboard: keyboard } });
           return;
         }
@@ -3576,7 +3926,11 @@ async function handleUpdate(update, env) {
           );
           return;
         }
-        if (low === "auto" || low === "reset" || low === "off") {
+        if (!(await canManageMute(env, chatId, userId))) {
+        await tgSendSafe(env, chatId, "Менять бюджет памяти может только владелец или назначенный модератор.", msg.message_id);
+        return;
+      }
+      if (low === "auto" || low === "reset" || low === "off") {
           await env.CHAT_KV.delete(`budget:${chatId}`);
           const defaultBudget = await getTokenBudget(env, selectedModel, chatId);
           await tgSendSafe(env, chatId, `Возвращён стандартный бюджет из конфигурации: ${defaultBudget} токенов.`, msg.message_id);
@@ -3618,7 +3972,11 @@ async function handleUpdate(update, env) {
           await tgSendSafe(env, chatId, "Выбери навык для удаления:", msg.message_id, { reply_markup: { inline_keyboard: keyboard } });
           return;
         }
-        if (arg.toLowerCase() === "all") {
+        if (!(await canManageMute(env, chatId, userId))) {
+        await tgSendSafe(env, chatId, "Удалять навыки может только владелец или назначенный модератор.", msg.message_id);
+        return;
+      }
+      if (arg.toLowerCase() === "all") {
           await env.CHAT_KV.delete(`skills:${chatId}`);
           await tgSendSafe(env, chatId, "Все навыки этого чата удалены.", msg.message_id);
           return;
@@ -3633,7 +3991,13 @@ async function handleUpdate(update, env) {
       if (cmd === "selfedit") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
         const low = arg.toLowerCase();
-        if (low === "off" || low === "выкл") {
+      if (low === "off" || low === "выкл" || low === "on" || low === "вкл") {
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Менять режим самообучения может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
+      }
+      if (low === "off" || low === "выкл") {
           await env.CHAT_KV.put(`selfedit:${chatId}`, "off");
           await tgSendSafe(env, chatId, "Саморедактирование навыков и промпта ботом отключено.", msg.message_id);
           return;
@@ -3767,7 +4131,7 @@ async function handleUpdate(update, env) {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
         if (!arg) {
           const curAuto = parseAutoChance(await env.CHAT_KV.get(`auto:${chatId}`));
-          await tgSendSafe(env, chatId, `Автономный режим: ${curAuto > 0 ? `включён (${curAuto}%, пауза ${CONFIG.AUTO_COOLDOWN_MS / 1000} сек)` : "выключен (0%)"}.Выбери частоту реакций:`, msg.message_id, {
+          await tgSendSafe(env, chatId, `Автономный режим: ${curAuto > 0 ? `включён (${curAuto}%, пауза ${CONFIG.AUTO_COOLDOWN_MS / 1000} сек)` : "выключен (0%)"}. Выбери частоту реакций:`, msg.message_id, {
             reply_markup: { inline_keyboard: [[
               { text: "Выкл", callback_data: "set_auto:0" },
               { text: "15%", callback_data: "set_auto:15" },
@@ -3778,7 +4142,11 @@ async function handleUpdate(update, env) {
           });
           return;
         }
-        const lowArg = arg.toLowerCase().replace("%", "").trim();
+        if (!(await canManageMute(env, chatId, userId))) {
+        await tgSendSafe(env, chatId, "Менять шанс автореакций может только владелец или назначенный модератор.", msg.message_id);
+        return;
+      }
+      const lowArg = arg.toLowerCase().replace("%", "").trim();
         let newChance = null;
         if (lowArg === "off" || lowArg === "нет" || lowArg === "выкл") newChance = 0;
         else if (lowArg === "on" || lowArg === "да" || lowArg === "вкл" || lowArg === "normal") newChance = 35;
@@ -3809,7 +4177,7 @@ async function handleUpdate(update, env) {
         ]);
         const summary = summaryRaw || "Пока пусто";
         const activeProvider = /^local:/i.test(selectedModel)
-          ? `Локальный туннель (${localUrlVal ? "URL задан" : "URL не задан"}) → фолбэк: ${defaultModel}`
+          ? `Локальный туннель (${localUrlVal ? "URL задан" : "URL не задан"}) → фолбэк: ${getCloudFallbackModel(env)}`
           : getApiProviderLabel(env, selectedModel);
         const autoChance = parseAutoChance(autoRaw);
         const triggerNames = parseTriggerNames(namesRaw);
@@ -3840,12 +4208,18 @@ async function handleUpdate(update, env) {
       }
       if (cmd === "prompt" || cmd === "promt" || cmd === "prompt!" || cmd === "reprompt") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "Не привязана KV-база CHAT_KV.", msg.message_id); return; }
-        const wipeMemoryToo = cmd === "prompt!" || cmd === "reprompt";
-        if (wipeMemoryToo && !(await canManageMute(env, chatId, userId))) {
-          await tgSendSafe(env, chatId, "Заменять промпт с очисткой памяти может только владелец или назначенный модератор.", msg.message_id);
-          return;
-        }
-        if (!arg) {
+	const wipeMemoryToo = cmd === "prompt!" || cmd === "reprompt";
+		  if (!(await canManageMute(env, chatId, userId))) {
+			await tgSendSafe(
+			  env,
+			  chatId,
+			  wipeMemoryToo
+				? "Заменять промпт с очисткой памяти может только владелец или назначенный модератор."
+				: "Менять системный промпт может только владелец или назначенный модератор.",
+			  msg.message_id
+			);
+			return;
+		  }        if (!arg) {
           const current = (await env.CHAT_KV.get(`prompt:${chatId}`)) || env.SYSTEM_PROMPT || "Не задан";
           await setPendingCommand(env, chatId, userId, wipeMemoryToo ? "reprompt" : "prompt", `Текущий системный промпт:\n\n${current}\n\nОтправь новый текст промпта следующим сообщением${wipeMemoryToo ? " (память при этом очистится)" : ""}:`, msg.message_id);
           return;
@@ -3892,8 +4266,12 @@ async function handleUpdate(update, env) {
           );
           return;
         }
-        const low = arg.toLowerCase();
-        if (low === "off" || low === "reset" || low === "del") {
+        if (!(await canManageMute(env, chatId, userId))) {
+        await tgSendSafe(env, chatId, `Менять модель для ${meta.label} может только владелец или назначенный модератор.`, msg.message_id);
+        return;
+      }
+      const low = arg.toLowerCase();
+      if (low === "off" || low === "reset" || low === "del") {
           await env.CHAT_KV.delete(`${meta.kv}:${chatId}`);
           await tgSendSafe(env, chatId, `Отдельная модель для ${meta.label} сброшена.`, msg.message_id);
           return;
