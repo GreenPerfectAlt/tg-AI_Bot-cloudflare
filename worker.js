@@ -3,7 +3,7 @@ const CONFIG = {
   // Модели по умолчанию
   DEFAULT_MODEL_GOOGLE: "gemma-4-31b-it",
   DEFAULT_MODEL_OPENROUTER: "google/gemma-4-31b-it:free",
-  DEFAULT_AUDIO_MODEL_GOOGLE: "gemini-3.8-flash",
+  DEFAULT_AUDIO_MODEL_GOOGLE: "google/gemma-4-31b-it",
   DEFAULT_AUDIO_MODEL_OPENROUTER: "google/gemini-2.5-flash",
 
   // Токены и бюджеты
@@ -27,7 +27,7 @@ const CONFIG = {
   MAX_SAVES_PER_CHAT: 20,             // макс. ручных снимков на чат
   MAX_ROSTER_SIZE: 60,                // макс. участников в ростере
   ROSTER_DISPLAY_LIMIT: 15,           // сколько показывать в /who
-  AUTO_RAG_MAX_CHUNKS: 35,            // макс. блоков холодной истории
+  AUTO_RAG_MAX_CHUNKS: 120,            // макс. блоков холодной истории
   RAG_RECENT_SLOTS: 12,               // сколько последних снимков искать
   RAG_EXCERPT_SNIPPET: 220,           // символов на сниппет из истории
   RAG_AUTO_EXCERPT_LINE: 240,         // символов на строку из авто-RAG
@@ -148,6 +148,28 @@ const PRESET_MODELS = [
   { label: "🖥 Local LLM (Туннель + облачный фолбэк)", id: "local:default" },
 ];
 
+const MEDIA_PRESET_MODELS = {
+  video_model: [
+    { label: "Gemma 4 31B (Google AI Studio)", id: "gemma-4-31b-it" },
+    { label: "Gemma 4 26B MoE (Google AI Studio)", id: "gemma-4-26b-a4b-it" },
+    { label: "Gemini 4 Hydrogen (Google AI Studio)", id: "gemini-4-hydrogen" },
+    { label: "🖥 Local LLM (локальный туннель)", id: "local:default" },
+  ],
+  audio_model: [
+    { label: "Gemini Transcribe 1 (Google AI Studio Free)", id: "gemini-transcribe-1" },
+    { label: "Gemini 4 Hydrogen (Google AI Studio)", id: "gemini-4-hydrogen" },
+    { label: "Gemini 3.5 Flash Lite (Google AI Studio)", id: "gemini-3.5-flash-lite" },
+    { label: "Whisper Large v3 Turbo (Cloudflare Free)", id: "cf:@cf/openai/whisper-large-v3-turbo" },
+    { label: "🖥 Local LLM (локальный туннель)", id: "local:default" },
+  ],
+  image_model: [
+    { label: "Gemma 4 31B (Google AI Studio)", id: "gemma-4-31b-it" },
+    { label: "Gemma 4 26B MoE (Cloudflare Free)", id: "cf:@cf/google/gemma-4-26b-a4b-it" },
+    { label: "Qwen 3.8 27B (Cloudflare Free)", id: "cf:@cf/qwen/qwen3.8-27b" },
+    { label: "Gemma 4 31B (OpenRouter Free)", id: "google/gemma-4-31b-it:free" },
+    { label: "🖥 Local LLM (локальный туннель)", id: "local:default" },
+  ],
+};
 
 const DEFAULT_HELP_TEXT = `Мои возможности и команды (настраиваются отдельно для каждого чата и ЛС):
 
@@ -157,22 +179,23 @@ const DEFAULT_HELP_TEXT = `Мои возможности и команды (на
 • Самообучение (/skills) — запоминаю новые правила и меняю характер прямо по ходу диалога.
 • Живые теги участников (@username и Telegram ID), ростер чата (/who), чтение ссылок и субтитров YouTube.
 • Чтение текстовых файлов-документов (txt, md, json, код, srt и т.п.).
-• Настраиваемый медиа-роутинг (AUDIO_MODEL / VIDEO_MODEL в env) и гибридный режим local: с фолбэком.
-• Стикер, GIF, цитаты, спойлеры, кастомные эмодзи и реакции на сообщения ([REACT]).
+• Раздельный роутинг моделей (/videomodel, /audiomodel, /imagemodel) и гибридный режим local: с фолбэком.
+• Стикер, GIF, цитаты, спойлеры, кастомные эмодзи, отправка и просмотр реакций на сообщения ([REACT]).
 • /ask — разовый быстрый ответ чистого ИИ без промпта персонажа и без записи в чат.
 • /search — принудительный веб-поиск актуальной информации в интернете без роли.
 • /tldr — краткий компактный пересказ видео YouTube, статьи или реплая без роли.
 • /raw — временный чистый режим без промпта (основной персонаж и память сохраняются).
-• /save, /saves, /load, /delsave — сохранение и загрузка слепков памяти с датами.
+• /save, /saves, /load, /delsave — сохранение и загрузка слепков памяти и настроек с датами.
 • /rag — поиск фактов по всем сохранённым архивам и холодной истории чата.
 • /budget — лимит токенов активного окна; /maxtokens — лимит длины ответа.
-• /mute, /mute perm (навсегда), /unmute — замутить бота на время, навсегда или размутить.
+• /mute, /mute perm (навсегда), /unmute, /muteadmin — мут бота и назначение модератора (владельцем).
 • /name — задать имена персонажа для быстрого отклика в группе.
 • /auto — настроить шанс самостоятельных реакций в группе.
 • /skills, /addskill, /delskill, /selfedit — управление самообучаемыми навыками.
 • /prompt, /reprompt — задать системный промпт чата (или с очисткой памяти).
 • /forget, /undo, /clear, /reset — управление памятью чата.
-• /model — выбрать модель (включая local:); /localurl — URL туннеля; /memory — статус чата.`;
+• /model — выбрать основную модель; /customapi — свой OpenAI API; /localurl — туннель; /memory — статус.`;
+
 
 function hasValidGoogleKey(env) {
   return Boolean(env.GEMINI_API_KEY && /^(AIza|AQ\.)/.test(env.GEMINI_API_KEY.trim()));
@@ -949,8 +972,9 @@ async function downloadTelegramMedia(env, mediaInfo) {
       note: `[System note: User attached ${mediaInfo.tag} (${sizeMb} MB), which exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB Bot API download limit. Do not claim you watched/heard/read it; respond to their text/caption or politely mention the size limit.]`,
     };
   }
+  const tgBase = `https://${"api.telegram.org"}`;
   const infoRes = await fetch(
-    `https://api.telegram.org/bot${env.BOT_TOKEN}/getFile?file_id=${encodeURIComponent(mediaInfo.fileId)}`
+    `${tgBase}/bot${env.BOT_TOKEN}/getFile?file_id=${encodeURIComponent(mediaInfo.fileId)}`
   );
   const infoData = await infoRes.json();
   const filePath = infoData.result?.file_path;
@@ -962,7 +986,11 @@ async function downloadTelegramMedia(env, mediaInfo) {
       note: `[System note: Failed to fetch ${mediaInfo.tag} from Telegram (${infoData.description || "file too large or unavailable"}). Respond based on text/caption.]`,
     };
   }
-  const fileRes = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${filePath}`);
+  const directUrl = `${tgBase}/file/bot${env.BOT_TOKEN}/${filePath}`;
+  if (mediaInfo.kind === "video") {
+    return { kind: "video", mimeType: mediaInfo.mimeType, directUrl, tag: mediaInfo.tag };
+  }
+  const fileRes = await fetch(directUrl);
   if (!fileRes.ok) throw new Error(`Ошибка скачивания файла из Telegram: HTTP ${fileRes.status}`);
   const buffer = await fileRes.arrayBuffer();
   if (buffer.byteLength > maxBytes) {
@@ -978,10 +1006,11 @@ async function downloadTelegramMedia(env, mediaInfo) {
     const text = new TextDecoder("utf-8").decode(buffer).slice(0, CONFIG.MAX_DOC_CHARS);
     return { kind: "text_doc", text, tag: mediaInfo.tag, mimeType: mediaInfo.mimeType };
   }
-  return { kind: mediaInfo.kind, mimeType: mediaInfo.mimeType, base64: arrayBufferToBase64(buffer), tag: mediaInfo.tag };
+  return { kind: mediaInfo.kind, mimeType: mediaInfo.mimeType, base64: arrayBufferToBase64(buffer), directUrl, tag: mediaInfo.tag };
 }
 
-function resolveMediaExecution(env, selectedModel, mediaData) {
+
+async function resolveMediaExecution(env, selectedModel, mediaData, chatId = null) {
   if (!mediaData) return { model: selectedModel, mediaForApi: null, contextNote: "" };
   if (mediaData.tooLarge) return { model: selectedModel, mediaForApi: null, contextNote: mediaData.note };
   if (mediaData.kind === "text_doc") {
@@ -991,57 +1020,123 @@ function resolveMediaExecution(env, selectedModel, mediaData) {
       contextNote: `[Attached file content ${mediaData.tag}]:\n${mediaData.text}`,
     };
   }
+
+  const kvImageModel = env.CHAT_KV && chatId ? ((await env.CHAT_KV.get(`image_model:${chatId}`)) || "").trim() : "";
+  const kvAudioModel = env.CHAT_KV && chatId ? ((await env.CHAT_KV.get(`audio_model:${chatId}`)) || "").trim() : "";
+  const kvVideoModel = env.CHAT_KV && chatId ? ((await env.CHAT_KV.get(`video_model:${chatId}`)) || "").trim() : "";
+
+  if (mediaData.kind === "image") {
+    const targetImageModel = kvImageModel || (env.IMAGE_MODEL || "").trim();
+    if (targetImageModel) return { model: targetImageModel, mediaForApi: mediaData, contextNote: "" };
+    return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
+  }
+
   const clean = selectedModel.trim();
   const isLocal = /^local:/i.test(clean);
   const isCf = /^cf:/i.test(clean);
   const isCustom = /^custom:/i.test(clean);
   const isGoogleDirect = shouldUseGoogleDirect(env, clean);
+
   if (mediaData.kind === "audio") {
-    const configuredAudioModel = (env.AUDIO_MODEL || "").trim();
+    const configuredAudioModel = kvAudioModel || (env.AUDIO_MODEL || "").trim();
+    if (configuredAudioModel) return { model: configuredAudioModel, mediaForApi: mediaData, contextNote: "" };
+
     const currentSupportsAudio = isLocal
       ? String(env.LOCAL_AUDIO || "").toLowerCase() === "true"
-      : /^(gemini-|google\/gemini-|.*gemma-4-(e2b|e4b|12b)|.*gpt-4o|.*gpt-audio)/i.test(clean);
+      : isGoogleDirect
+      ? /^gemini-/i.test(clean)
+      : /^(google\/gemini-|.*omni|.*gpt-4o|.*gpt-audio)/i.test(clean);
     if (currentSupportsAudio) return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
-    if (configuredAudioModel) return { model: configuredAudioModel, mediaForApi: mediaData, contextNote: "" };
+
+    if (hasValidGoogleKey(env)) return { model: CONFIG.DEFAULT_AUDIO_MODEL_GOOGLE, mediaForApi: mediaData, contextNote: "" };
+    if (env.OPENROUTER_API_KEY) return { model: CONFIG.DEFAULT_AUDIO_MODEL_OPENROUTER, mediaForApi: mediaData, contextNote: "" };
+    if (env.AI) return { model: "cf:@cf/openai/whisper-large-v3-turbo", mediaForApi: mediaData, contextNote: "" };
     return {
       model: selectedModel,
       mediaForApi: null,
-      contextNote: `[System note: User sent a voice/audio message, but the active model (${selectedModel}) has no audio encoder and AUDIO_MODEL is not set in environment variables. Politely tell the user in their language that voice messages aren't supported on this model right now unless they switch /model or configure AUDIO_MODEL.]`,
+      contextNote: `[System note: User sent a voice/audio message, but no audio-capable API key or model is configured.]`,
     };
   }
-  if (mediaData.kind === "video") {
-    const configuredVideoModel = (env.VIDEO_MODEL || "").trim();
-    if (configuredVideoModel) return { model: configuredVideoModel, mediaForApi: mediaData, contextNote: "" };
-    if (isLocal) {
-      if (String(env.LOCAL_VIDEO || "").toLowerCase() === "true") {
-        return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
-      }
-      return {
-        model: selectedModel,
-        mediaForApi: null,
-        contextNote: `[System note: User sent ${mediaData.tag}, but LOCAL_VIDEO is not enabled for local models. Respond to their caption or explain how to enable VIDEO_MODEL / LOCAL_VIDEO.]`,
-      };
-    }
-    if (isCf || isCustom) {
-      return {
-        model: selectedModel,
-        mediaForApi: null,
-        contextNote: `[System note: User sent ${mediaData.tag}, which is not supported on ${clean}. Respond to their text/caption.]`,
-      };
-    }
-    if (isGoogleDirect) return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
 
-    if (String(env.OPENROUTER_VIDEO || "").toLowerCase() === "true") {
+  if (mediaData.kind === "video") {
+    const configuredVideoModel = kvVideoModel || (env.VIDEO_MODEL || "").trim();
+    if (configuredVideoModel) return { model: configuredVideoModel, mediaForApi: mediaData, contextNote: "" };
+
+    if (isGoogleDirect) return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
+    if (isLocal && String(env.LOCAL_VIDEO || "").toLowerCase() === "true") {
       return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
+    }
+    if (!isLocal && !isCf && !isCustom && String(env.OPENROUTER_VIDEO || "").toLowerCase() === "true") {
+      return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
+    }
+
+    if (hasValidGoogleKey(env)) return { model: CONFIG.DEFAULT_MODEL_GOOGLE, mediaForApi: mediaData, contextNote: "" };
+    if (String(env.OPENROUTER_VIDEO || "").toLowerCase() === "true" && env.OPENROUTER_API_KEY) {
+      return { model: CONFIG.DEFAULT_MODEL_OPENROUTER, mediaForApi: mediaData, contextNote: "" };
+    }
+    if ((await getEffectiveLocalUrl(env, chatId)) && String(env.LOCAL_VIDEO || "").toLowerCase() === "true") {
+      return { model: "local:default", mediaForApi: mediaData, contextNote: "" };
     }
     return {
       model: selectedModel,
       mediaForApi: null,
-      contextNote: `[System note: User sent ${mediaData.tag}, but video input is disabled for OpenRouter free tier (requires balance >= $1.00 or VIDEO_MODEL / direct Google AI Studio key). Respond to their text/caption or briefly explain this.]`,
+      contextNote: `[System note: User sent ${mediaData.tag}, but no video-capable model/API (such as Google AI Studio GEMINI_API_KEY) is available right now. Respond based on their caption/text.]`,
     };
   }
   return { model: selectedModel, mediaForApi: mediaData, contextNote: "" };
 }
+
+
+async function getMediaFallbackCandidates(env, chatId, mediaKind, failedModel) {
+  const candidates = [];
+  const pushUnique = (m) => {
+    const clean = (m || "").trim();
+    if (clean && clean !== failedModel && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  if (env.CHAT_KV && chatId) {
+    const kvKey = mediaKind === "audio" ? "audio_model" : mediaKind === "video" ? "video_model" : "image_model";
+    pushUnique(await env.CHAT_KV.get(`${kvKey}:${chatId}`));
+  }
+  if (mediaKind === "audio") pushUnique(env.AUDIO_MODEL);
+  if (mediaKind === "video") pushUnique(env.VIDEO_MODEL);
+  if (mediaKind === "image") pushUnique(env.IMAGE_MODEL);
+  pushUnique(env.MODEL);
+
+  if (hasValidGoogleKey(env)) {
+    pushUnique(mediaKind === "audio" ? CONFIG.DEFAULT_AUDIO_MODEL_GOOGLE : CONFIG.DEFAULT_MODEL_GOOGLE);
+  }
+  if (env.OPENROUTER_API_KEY && (mediaKind !== "video" || String(env.OPENROUTER_VIDEO || "").toLowerCase() === "true")) {
+    pushUnique(mediaKind === "audio" ? CONFIG.DEFAULT_AUDIO_MODEL_OPENROUTER : CONFIG.DEFAULT_MODEL_OPENROUTER);
+  }
+
+  const presetKey = mediaKind === "audio" ? "audio_model" : mediaKind === "video" ? "video_model" : "image_model";
+  const listsToScan = mediaKind === "video"
+    ? [...(MEDIA_PRESET_MODELS.video_model || []), ...(MEDIA_PRESET_MODELS.audio_model || [])]
+    : (MEDIA_PRESET_MODELS[presetKey] || []);
+
+  for (const item of listsToScan) {
+    const id = item.id;
+    if (/^local:/i.test(id) || /^cf:/i.test(id)) continue;
+    if (shouldUseGoogleDirect(env, id) && !hasValidGoogleKey(env)) continue;
+    if (!shouldUseGoogleDirect(env, id) && !env.OPENROUTER_API_KEY) continue;
+    if (mediaKind === "video" && !shouldUseGoogleDirect(env, id) && String(env.OPENROUTER_VIDEO || "").toLowerCase() !== "true") continue;
+    pushUnique(id);
+  }
+
+
+  if (mediaKind === "audio" && env.AI) {
+    pushUnique("cf:@cf/openai/whisper-large-v3-turbo");
+  }
+  const localUrl = await getEffectiveLocalUrl(env, chatId);
+  if (localUrl) {
+    if (mediaKind === "image") pushUnique("local:default");
+    if (mediaKind === "audio" && String(env.LOCAL_AUDIO || "").toLowerCase() === "true") pushUnique("local:default");
+    if (mediaKind === "video" && String(env.LOCAL_VIDEO || "").toLowerCase() === "true") pushUnique("local:default");
+  }
+  return candidates;
+}
+
 
 async function getEffectiveLocalUrl(env, chatId) {
   if (env.CHAT_KV && chatId) {
@@ -1341,21 +1436,31 @@ async function callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt
 
 async function callCloudLLM(env, selectedModel, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS) {
   const cleanModel = selectedModel.trim();
+  if (mediaData && !mediaData.base64 && mediaData.directUrl) {
+    const fileRes = await fetch(mediaData.directUrl);
+    if (!fileRes.ok) throw new Error(`Ошибка скачивания медиа: HTTP ${fileRes.status}`);
+    mediaData = { ...mediaData, base64: arrayBufferToBase64(await fileRes.arrayBuffer()) };
+  }
   if (shouldUseGoogleDirect(env, cleanModel)) {
-    const contents = messages.map((m, idx) => {
-      const parts = [{ text: m.content }];
-      if (idx === messages.length - 1 && mediaData) {
+    const isTranscribeOnly = /transcribe/i.test(cleanModel);
+    const sourceMessages = isTranscribeOnly ? messages.slice(-1) : messages;
+    const contents = sourceMessages.map((m, idx) => {
+      const parts = [{ text: isTranscribeOnly ? "Transcribe this audio accurately in its original language." : m.content }];
+      if (idx === sourceMessages.length - 1 && mediaData) {
         parts.push({ inlineData: { mimeType: mediaData.mimeType, data: mediaData.base64 } });
       }
-      return { role: m.role === "assistant" ? "model" : "user", parts };
+      return { role: "user", parts };
     });
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent`;
+    const googleHost = `https://${"https://googleapis.com"}`;
+    const endpoint = `${googleHost}/v1beta/models/${cleanModel}:generateContent`;
     const headers = { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY.trim() };
-    const baseBody = {
-      systemInstruction: { role: "system", parts: [{ text: systemPrompt }] },
-      contents,
-      generationConfig: { maxOutputTokens: maxOut },
-    };
+    const baseBody = isTranscribeOnly
+      ? { contents }
+      : {
+          systemInstruction: { role: "system", parts: [{ text: systemPrompt }] },
+          contents,
+          generationConfig: { maxOutputTokens: maxOut },
+        };
     const enableGoogleSearch = supportsNativeGoogleSearch(env, cleanModel);
     const firstBody = enableGoogleSearch ? { ...baseBody, tools: [{ googleSearch: {} }] } : baseBody;
     let { data } = await safeFetchJson(
@@ -1484,6 +1589,12 @@ async function callCloudLLM(env, selectedModel, systemPrompt, messages, mediaDat
 async function callCloudflareWorkersAI(env, cfModelId, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS) {
   if (!env?.AI) throw new Error("Биндинг env.AI не привязан к воркеру в настройках Cloudflare.");
   const cleanId = cfModelId.trim() || "@cf/google/gemma-4-26b-a4b-it";
+  if (/whisper/i.test(cleanId) && mediaData?.kind === "audio") {
+    const res = await env.AI.run(cleanId, { audio: mediaData.base64 });
+    const transcript = (res?.text || "").trim();
+    if (!transcript) throw new Error(`Cloudflare Whisper (${cleanId}) не распознал речь`);
+    return transcript;
+  }
   const mappedMessages = messages.map((m, idx) => {
     if (idx === messages.length - 1 && mediaData && mediaData.kind === "image") {
       return {
@@ -1523,6 +1634,40 @@ async function getCustomApiConfig(env, chatId) {
   }
 }
 
+async function fetchCustomApiPresets(env, chatId) {
+  const cfg = await getCustomApiConfig(env, chatId);
+  if (!cfg?.url || !cfg?.key) return [];
+  const modelsUrl = normalizeLocalEndpoint(cfg.url).replace(/\/chat\/completions$/i, "/models");
+  try {
+    const res = await fetchWithTimeout(
+      modelsUrl,
+      { headers: { Authorization: `Bearer ${cfg.key.trim()}` } },
+      4000
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.data) ? data.data : [];
+    const filtered = list.filter((m) => {
+      const id = m.id || "";
+      if (!id || /ambassador|-pt$|-preview$|image-edit|judger|ea-/i.test(id)) return false;
+      return /(qwen4|qwen3\.8|deepseek-v4\.1-flash-\d+|glm-4\.7|omni|vl|audio|whisper)/i.test(id);
+    });
+    const pool = filtered.length > 0 ? filtered : list;
+    pool.sort((a, b) => (b.created || 0) - (a.created || 0));
+    return pool
+      .slice(0, 8)
+      .map((m) => ({
+        label: `⚡ ${m.id} (Custom API)`,
+        id: `custom:${m.id}`,
+      }))
+      .filter((item) => `set_mm:v:${item.id}`.length <= 64);
+  } catch {
+    return [];
+  }
+}
+
+
+
 async function callCustomOpenAICompat(env, chatId, customModelName, systemPrompt, messages, mediaData = null, maxOut = CONFIG.MAX_OUTPUT_TOKENS) {
   const cfg = await getCustomApiConfig(env, chatId);
   if (!cfg?.url || !cfg?.key) {
@@ -1530,14 +1675,39 @@ async function callCustomOpenAICompat(env, chatId, customModelName, systemPrompt
   }
   const endpoint = normalizeLocalEndpoint(cfg.url);
   const mappedMessages = messages.map((m, idx) => {
-    if (idx === messages.length - 1 && mediaData && mediaData.kind === "image") {
-      return {
-        role: m.role,
-        content: [
-          { type: "text", text: m.content },
-          { type: "image_url", image_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` } },
-        ],
-      };
+    if (idx === messages.length - 1 && mediaData) {
+      if (mediaData.kind === "image") {
+        return {
+          role: m.role,
+          content: [
+            { type: "text", text: m.content },
+            { type: "image_url", image_url: { url: `data:${mediaData.mimeType};base64,${mediaData.base64}` } },
+          ],
+        };
+      }
+      if (mediaData.kind === "audio") {
+        const fmt = mediaData.mimeType.includes("wav")
+          ? "wav"
+          : mediaData.mimeType.includes("mp3") || mediaData.mimeType.includes("mpeg")
+          ? "mp3"
+          : "ogg";
+        return {
+          role: m.role,
+          content: [
+            { type: "text", text: m.content },
+            { type: "input_audio", input_audio: { data: `data:${mediaData.mimeType};base64,${mediaData.base64}`, format: fmt } },
+          ],
+        };
+      }
+      if (mediaData.kind === "video") {
+        return {
+          role: m.role,
+          content: [
+            { type: "text", text: m.content },
+            { type: "video_url", video_url: { url: mediaData.directUrl } },
+          ],
+        };
+      }
     }
     return { role: m.role, content: m.content };
   });
@@ -1569,7 +1739,19 @@ async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = n
     (hasValidGoogleKey(env) ? CONFIG.DEFAULT_MODEL_GOOGLE : CONFIG.DEFAULT_MODEL_OPENROUTER);
   if (/^cf:/i.test(cleanModel)) {
     const cfModelId = cleanModel.slice("cf:".length).trim();
-    return callCloudflareWorkersAI(env, cfModelId, systemPrompt, messages, mediaData, maxOut);
+    try {
+      return await callCloudflareWorkersAI(env, cfModelId, systemPrompt, messages, mediaData, maxOut);
+    } catch (cfErr) {
+      if (/4006|daily free allocation|neurons/i.test(cfErr.message)) {
+        const fbModel = mediaData?.kind === "audio"
+          ? ((env.AUDIO_MODEL && !/^cf:/i.test(env.AUDIO_MODEL) ? env.AUDIO_MODEL.trim() : "") ||
+             (hasValidGoogleKey(env) ? CONFIG.DEFAULT_AUDIO_MODEL_GOOGLE : CONFIG.DEFAULT_AUDIO_MODEL_OPENROUTER))
+          : cloudFallbackModel;
+        const fbSystem = systemPrompt || "Transcribe this audio accurately in its original language without adding extra comments.";
+        return await callCloudLLM(env, fbModel, fbSystem, messages, mediaData, maxOut);
+      }
+      throw cfErr;
+    }
   }
 
   if (/^custom:/i.test(cleanModel)) {
@@ -1586,7 +1768,7 @@ async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = n
         return await callLocalOpenAICompat(env, localUrl, localModelName, systemPrompt, messages, mediaData, maxOut, localTimeoutMs);
       } catch (localErr) {
         try {
-          const { model: fbModel, mediaForApi, contextNote } = resolveMediaExecution(env, cloudFallbackModel, mediaData);
+          const { model: fbModel, mediaForApi, contextNote } = await resolveMediaExecution(env, cloudFallbackModel, mediaData, options.chatId);
           const fbMessages = contextNote
             ? messages.map((m, i) => (i === messages.length - 1 ? { ...m, content: `${m.content}\n${contextNote}` } : m))
             : messages;
@@ -1600,7 +1782,7 @@ async function callLLM(env, selectedModel, systemPrompt, messages, mediaData = n
         }
       }
     } else {
-      const { model: fbModel, mediaForApi, contextNote } = resolveMediaExecution(env, cloudFallbackModel, mediaData);
+      const { model: fbModel, mediaForApi, contextNote } = await resolveMediaExecution(env, cloudFallbackModel, mediaData, options.chatId);
       const fbMessages = contextNote
         ? messages.map((m, i) => (i === messages.length - 1 ? { ...m, content: `${m.content}\n${contextNote}` } : m))
         : messages;
@@ -1626,15 +1808,39 @@ async function getCfEmbedding(env, text) {
   }
 }
 
+function quantizeEmbeddingToBase64(vec) {
+  if (!Array.isArray(vec) || vec.length === 0) return "";
+  const i8 = new Int8Array(vec.length);
+  for (let i = 0; i < vec.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, vec[i]));
+    i8[i] = Math.round(clamped * 127);
+  }
+  return arrayBufferToBase64(i8.buffer);
+}
+
+function decodeQuantizedEmbedding(b64) {
+  if (!b64 || typeof b64 !== "string") return null;
+  try {
+    const bin = atob(b64);
+    const i8 = new Int8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) i8[i] = bin.charCodeAt(i);
+    return i8;
+  } catch {
+    return null;
+  }
+}
+
 function cosineSimilarity(vecA, vecB) {
-  if (!Array.isArray(vecA) || !Array.isArray(vecB) || vecA.length !== vecB.length) return 0;
+  const a = typeof vecA === "string" ? decodeQuantizedEmbedding(vecA) : vecA;
+  const b = typeof vecB === "string" ? decodeQuantizedEmbedding(vecB) : vecB;
+  if (!a || !b || a.length !== b.length || a.length === 0) return 0;
   let dot = 0;
   let normA = 0;
   let normB = 0;
-  for (let i = 0; i < vecA.length; i++) {
-    dot += vecA[i] * vecB[i];
-    normA += vecA[i] * vecA[i];
-    normB += vecB[i] * vecB[i];
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
   }
   const denom = Math.sqrt(normA) * Math.sqrt(normB);
   return denom > 0 ? dot / denom : 0;
@@ -1652,19 +1858,23 @@ async function appendAutoRagChunk(env, chatId, evictedMessages) {
     chunks = [];
   }
   const nowInfo = getNowInfo();
-  const textBlock = evictedMessages
+  const prevTail = chunks.length > 0 ? (chunks[chunks.length - 1].text || "").split("\n").slice(-2).join("\n") : "";
+  const freshBlock = evictedMessages
     .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${m.content}`)
-    .join("\n")
-    .slice(0, CONFIG.EMBEDDING_TEXT_MAX_CHARS);
+    .join("\n");
+  const textBlock = [prevTail, freshBlock].filter(Boolean).join("\n").slice(0, CONFIG.EMBEDDING_TEXT_MAX_CHARS);
   const embedding = await getCfEmbedding(env, textBlock);
+  const qVec = embedding ? quantizeEmbeddingToBase64(embedding) : "";
   chunks.push({
     dateStr: nowInfo.dateStr,
     timeStr: nowInfo.timeStr,
+    ts: nowInfo.ts,
     text: textBlock,
-    ...(embedding ? { embedding } : {}),
+    ...(qVec ? { qVec } : {}),
   });
   await env.CHAT_KV.put(key, JSON.stringify(chunks.slice(-CONFIG.AUTO_RAG_MAX_CHUNKS)), { expirationTtl: CONFIG.TTL_AUTO_RAG });
 }
+
 
 async function compressEvictedHistory(env, chatId, selectedModel, oldSummary, evictedMessages, activeMessages, historyKey = "history") {
   if (!env.CHAT_KV || evictedMessages.length === 0) return;
@@ -1812,11 +2022,21 @@ async function saveChatSnapshot(env, chatId, titleArg) {
   const idx = await getSavesIndex(env, chatId);
   const slotId = `${Date.now().toString(36)}`;
   const cleanTitle = titleArg ? titleArg.slice(0, CONFIG.SAVE_TITLE_MAX_LEN) : `Снимок ${nowInfo.timeStr}`;
-  const [rawHist, summary, prompt, skills] = await Promise.all([
+  const [rawHist, summary, prompt, skills, muteAdmin, names, model, videoModel, audioModel, imageModel, budget, maxout, auto, selfedit] = await Promise.all([
     env.CHAT_KV.get(`history:${chatId}`),
     env.CHAT_KV.get(`summary:${chatId}`),
     env.CHAT_KV.get(`prompt:${chatId}`),
     getChatSkills(env, chatId),
+    env.CHAT_KV.get(`mute_admin:${chatId}`),
+    env.CHAT_KV.get(`names:${chatId}`),
+    env.CHAT_KV.get(`model:${chatId}`),
+    env.CHAT_KV.get(`video_model:${chatId}`),
+    env.CHAT_KV.get(`audio_model:${chatId}`),
+    env.CHAT_KV.get(`image_model:${chatId}`),
+    env.CHAT_KV.get(`budget:${chatId}`),
+    env.CHAT_KV.get(`maxout:${chatId}`),
+    env.CHAT_KV.get(`auto:${chatId}`),
+    env.CHAT_KV.get(`selfedit:${chatId}`),
   ]);
   let history = [];
   try { if (rawHist) history = JSON.parse(rawHist); } catch {}
@@ -1830,6 +2050,16 @@ async function saveChatSnapshot(env, chatId, titleArg) {
     summary: summary || "",
     prompt: prompt || "",
     skills,
+    muteAdmin: muteAdmin || "",
+    names: names || "",
+    model: model || "",
+    videoModel: videoModel || "",
+    audioModel: audioModel || "",
+    imageModel: imageModel || "",
+    budget: budget || "",
+    maxout: maxout || "",
+    auto: auto || "",
+    selfedit: selfedit || "",
   };
   await env.CHAT_KV.put(`save:${chatId}:${slotId}`, JSON.stringify(payload));
   idx.push({ id: slotId, title: cleanTitle, dateStr: nowInfo.dateStr, timeStr: nowInfo.timeStr, msgCount: history.length });
@@ -1840,6 +2070,33 @@ async function saveChatSnapshot(env, chatId, titleArg) {
   await env.CHAT_KV.put(`saves_idx:${chatId}`, JSON.stringify(idx));
   return { slotId, title: cleanTitle, dateStr: nowInfo.dateStr, timeStr: nowInfo.timeStr, msgCount: history.length };
 }
+
+async function restoreChatSnapshot(env, chatId, snap) {
+  await saveChatSnapshot(env, chatId, "Авто-слепок перед загрузкой");
+  await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: CONFIG.TTL_HISTORY });
+  if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: CONFIG.TTL_SUMMARY });
+  else await env.CHAT_KV.delete(`summary:${chatId}`);
+  if (snap.prompt) await env.CHAT_KV.put(`prompt:${chatId}`, snap.prompt);
+  if (Array.isArray(snap.skills)) await saveChatSkills(env, chatId, snap.skills);
+
+  const kvFields = [
+    ["mute_admin", snap.muteAdmin],
+    ["names", snap.names],
+    ["model", snap.model],
+    ["video_model", snap.videoModel],
+    ["audio_model", snap.audioModel],
+    ["image_model", snap.imageModel],
+    ["budget", snap.budget],
+    ["maxout", snap.maxout],
+    ["auto", snap.auto],
+    ["selfedit", snap.selfedit],
+  ];
+  for (const [prefix, val] of kvFields) {
+    if (val) await env.CHAT_KV.put(`${prefix}:${chatId}`, String(val));
+    else if (val === "") await env.CHAT_KV.delete(`${prefix}:${chatId}`);
+  }
+}
+
 
 function findSaveEntry(idx, query) {
   if (!query || idx.length === 0) return null;
@@ -1921,29 +2178,52 @@ async function searchArchiveRag(env, chatId, queryText) {
     const rawAuto = await env.CHAT_KV.get(`auto_rag:${chatId}`);
     if (rawAuto) {
       const autoChunks = JSON.parse(rawAuto);
-      if (Array.isArray(autoChunks)) {
+      if (Array.isArray(autoChunks) && autoChunks.length > 0) {
+        const docCount = autoChunks.length;
+        const avgDocLen = autoChunks.reduce((s, c) => s + (c.text || "").length, 0) / docCount || 1;
+        const dfMap = new Map();
+        for (const st of stems) {
+          let df = 0;
+          for (const c of autoChunks) if ((c.text || "").toLowerCase().includes(st)) df++;
+          dfMap.set(st, df);
+        }
+        const k1 = 1.5;
+        const b = 0.75;
+        const nowTs = Date.now();
+
         for (const chunk of autoChunks) {
-          const lowText = (chunk.text || "").toLowerCase();
+          const textVal = chunk.text || "";
+          const lowText = textVal.toLowerCase();
           let lexScore = 0;
           for (const st of stems) {
-            if (lowText.includes(st)) lexScore += 2;
+            const df = dfMap.get(st) || 0;
+            if (df === 0) continue;
+            const tf = lowText.split(st).length - 1;
+            if (tf > 0) {
+              const idf = Math.log(1 + (docCount - df + 0.5) / (df + 0.5));
+              const normTf = (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (textVal.length / avgDocLen)));
+              lexScore += idf * normTf;
+            }
           }
           let vecScore = 0;
-          if (queryVec && Array.isArray(chunk.embedding)) {
-            const sim = cosineSimilarity(queryVec, chunk.embedding);
+          const storedVec = chunk.qVec || chunk.embedding;
+          if (queryVec && storedVec) {
+            const sim = cosineSimilarity(queryVec, storedVec);
             if (sim >= CONFIG.RAG_VEC_THRESHOLD) vecScore = sim;
           }
           if (lexScore > 0 || vecScore > 0) {
+            const ageDays = chunk.ts ? Math.max(0, (nowTs - chunk.ts) / 86400000) : 0;
+            const decay = 1 / (1 + ageDays * 0.03);
             const lines =
               stems.length > 0
-                ? (chunk.text || "")
+                ? textVal
                     .split("\n")
                     .filter((line) => stems.some((st) => line.toLowerCase().includes(st)))
                     .slice(-4)
                     .map((line) => line.slice(0, CONFIG.RAG_AUTO_EXCERPT_LINE))
                 : [];
-            const excerpt = lines.length > 0 ? lines.join(" | ") : (chunk.text || "").slice(0, CONFIG.RAG_AUTO_EXCERPT_FULL);
-            candidates.push({ header: `[История от ${chunk.dateStr} ${chunk.timeStr}]`, excerpt, lexScore, vecScore, rrfScore: 0 });
+            const excerpt = lines.length > 0 ? lines.join(" | ") : textVal.slice(0, CONFIG.RAG_AUTO_EXCERPT_FULL);
+            candidates.push({ header: `[История от ${chunk.dateStr} ${chunk.timeStr}]`, excerpt, lexScore, vecScore, decay, rrfScore: 0 });
           }
         }
       }
@@ -1963,9 +2243,13 @@ async function searchArchiveRag(env, chatId, queryText) {
     .forEach((item, rank) => {
       item.rrfScore += 1 / (rrfK + rank + 1);
     });
+  for (const c of candidates) {
+    c.rrfScore *= c.decay || 1;
+  }
   candidates.sort((a, b) => b.rrfScore - a.rrfScore);
   return candidates.slice(0, CONFIG.RAG_MAX_RESULTS).map((h) => `${h.header}: ${h.excerpt}`).join("\n");
 }
+
 
 async function applySelfModifications(env, chatId, rawReply, currentSkills, currentNames) {
   let cleaned = rawReply;
@@ -2063,7 +2347,7 @@ async function executeAskCommand(env, chatId, msg, selectedModel, arg, ownMedia,
   try {
     const targetMedia = ownMedia || replyMedia;
     const rawMedia = targetMedia ? await downloadTelegramMedia(env, targetMedia) : null;
-    const { model: effectiveModel, mediaForApi, contextNote } = resolveMediaExecution(env, selectedModel, rawMedia);
+    const { model: effectiveModel, mediaForApi, contextNote } = await resolveMediaExecution(env, selectedModel, rawMedia, chatId);
     const fullUserMsg = [promptInput, linksContext, contextNote].filter(Boolean).join("\n");
     const ans = await callLLM(
       env,
@@ -2222,6 +2506,25 @@ async function executeLocalUrlCommand(env, chatId, messageId, arg) {
   );
 }
 
+async function isTgChatOwner(env, chatId, userId) {
+  if (!userId || Number(chatId) > 0) return true;
+  try {
+    const res = await tgApi(env, "getChatMember", { chat_id: chatId, user_id: userId });
+    return res?.result?.status === "creator";
+  } catch {
+    return false;
+  }
+}
+
+async function canManageMute(env, chatId, userId) {
+  if (!userId) return false;
+  if (await isTgChatOwner(env, chatId, userId)) return true;
+  if (!env.CHAT_KV) return false;
+  const assignedId = await env.CHAT_KV.get(`mute_admin:${chatId}`);
+  return Boolean(assignedId && String(userId) === String(assignedId));
+}
+
+
 async function handleUpdate(update, env) {
   // ── Inline-кнопки ──
   if (update.callback_query) {
@@ -2253,7 +2556,41 @@ async function handleUpdate(update, env) {
       });
       return;
     }
+    if (data.startsWith("set_mm:")) {
+      const rest = data.slice("set_mm:".length);
+      const sepIdx = rest.indexOf(":");
+      const shortKey = rest.slice(0, sepIdx);
+      const chosen = rest.slice(sepIdx + 1).trim();
+      const keyMap = { v: "video_model", a: "audio_model", i: "image_model" };
+      const kvPrefix = keyMap[shortKey] || shortKey;
+      const labels = {
+        video_model: "видео, кружков и GIF",
+        audio_model: "голосовых и аудио",
+        image_model: "фото и картинок",
+      };
+      const label = labels[kvPrefix] || "медиа";
+      if (chosen === "off") {
+        await env.CHAT_KV.delete(`${kvPrefix}:${chatId}`);
+        await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Сброшено" });
+        await tgApi(env, "editMessageText", {
+          chat_id: chatId,
+          message_id: msgId,
+          text: `Отдельная модель для ${label} сброшена (используется основная /model).`,
+        });
+      } else {
+        await env.CHAT_KV.put(`${kvPrefix}:${chatId}`, chosen);
+        const via = getApiProviderLabel(env, chosen);
+        await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: `Выбрана: ${chosen}` });
+        await tgApi(env, "editMessageText", {
+          chat_id: chatId,
+          message_id: msgId,
+          text: `Модель для ${label} (только для этого чата):\n${chosen}\nAPI: ${via}`,
+        });
+      }
+      return;
+    }
     if (data.startsWith("set_budget:")) {
+
       const val = data.slice("set_budget:".length).trim();
       if (val === "auto") {
         await env.CHAT_KV.delete(`budget:${chatId}`);
@@ -2335,6 +2672,13 @@ async function handleUpdate(update, env) {
     }
     if (data.startsWith("set_mute:")) {
       const durArg = data.slice("set_mute:".length);
+      const curMute = await env.CHAT_KV.get(`mute:${chatId}`);
+      if (durArg === "perm" || (durArg === "off" && curMute === "perm")) {
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Вечный мут и его снятие доступны только владельцу или назначенному человеку.", show_alert: true });
+          return;
+        }
+      }
       if (durArg === "off") {
         await env.CHAT_KV.delete(`mute:${chatId}`);
         await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Мут снят" });
@@ -2409,6 +2753,10 @@ async function handleUpdate(update, env) {
       return;
     }
     if (data.startsWith("load_snap:")) {
+      if (!(await canManageMute(env, chatId, userId))) {
+        await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Загружать архивы может только владелец или назначенный модератор.", show_alert: true });
+        return;
+      }
       const snapId = data.slice("load_snap:".length);
       const rawSnap = await env.CHAT_KV.get(`save:${chatId}:${snapId}`);
       if (!rawSnap) {
@@ -2416,21 +2764,21 @@ async function handleUpdate(update, env) {
         return;
       }
       const snap = JSON.parse(rawSnap);
-      await saveChatSnapshot(env, chatId, "Авто-слепок перед загрузкой");
-      await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: CONFIG.TTL_HISTORY });
-      if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: CONFIG.TTL_SUMMARY });
-      else await env.CHAT_KV.delete(`summary:${chatId}`);
-      if (snap.prompt) await env.CHAT_KV.put(`prompt:${chatId}`, snap.prompt);
-      if (Array.isArray(snap.skills)) await saveChatSkills(env, chatId, snap.skills);
+      await restoreChatSnapshot(env, chatId, snap);
       await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Загружено!" });
       await tgApi(env, "editMessageText", {
         chat_id: chatId,
         message_id: msgId,
-        text: `Загружен архив от ${snap.dateStr} ${snap.timeStr} — «${snap.title}» (${(snap.history || []).length} сообщ.).`,
+        text: `Загружен архив от ${snap.dateStr} ${snap.timeStr} — «${snap.title}» (${(snap.history || []).length} сообщ. + настройки чата).`,
       });
       return;
     }
+
     if (data.startsWith("del_snap:")) {
+      if (!(await canManageMute(env, chatId, userId))) {
+        await tgApi(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Удалять архивы может только владелец или назначенный модератор.", show_alert: true });
+        return;
+      }
       const snapId = data.slice("del_snap:".length);
       const idx = await getSavesIndex(env, chatId);
       const target = idx.find((s) => s.id === snapId);
@@ -2500,7 +2848,49 @@ async function handleUpdate(update, env) {
     return;
   }
 
+  // ── Реакции пользователей на сообщения ──
+  if (update.message_reaction && env.CHAT_KV) {
+    const mr = update.message_reaction;
+    const actor = mr.user;
+    if (!actor || actor.is_bot) return;
+    const chatId = mr.chat.id;
+    const isPrivate = mr.chat.type === "private";
+    const targetMsgId = mr.message_id;
+
+    await rememberChatMember(env, { chat: mr.chat, from: actor });
+
+    const oldSet = new Set((mr.old_reaction || []).map((r) => r.emoji || r.custom_emoji_id || ""));
+    const added = (mr.new_reaction || [])
+      .map((r) => (r.type === "emoji" ? r.emoji : r.custom_emoji_id ? `[кастом-эмодзи:${r.custom_emoji_id}]` : ""))
+      .filter((val) => val && !oldSet.has(val));
+
+    if (added.length === 0) return;
+
+    const isRawMode = (await env.CHAT_KV.get(`rawmode:${chatId}`)) === "on";
+    const histKey = isRawMode ? `raw_history:${chatId}` : `history:${chatId}`;
+    const rawHist = await env.CHAT_KV.get(histKey);
+    if (!rawHist) return;
+
+    try {
+      const hist = JSON.parse(rawHist);
+      const targetMsg = hist.find((m) => m.msgId === targetMsgId);
+      if (!targetMsg) return;
+
+      const who = isPrivate ? "Пользователь" : formatSenderLabel(actor);
+      const snippet = targetMsg.content.replace(/\s+/g, " ").slice(0, 100);
+      const whoseMsg = targetMsg.role === "assistant" ? "твоё сообщение" : "сообщение";
+      const note = `[Система: ${who} поставил(а) реакцию ${added.join(" ")} на ${whoseMsg} "${snippet}${targetMsg.content.length > 100 ? "..." : ""}"]`;
+
+      hist.push({ role: "user", content: note });
+      const chatTokenBudget = await getTokenBudget(env, null, chatId);
+      const { active } = fitHistoryToBudget(hist, chatTokenBudget);
+      await env.CHAT_KV.put(histKey, JSON.stringify(active), { expirationTtl: CONFIG.TTL_HISTORY });
+    } catch {}
+    return;
+  }
+
   const msg = update.message;
+
   if (!msg) return;
   const rawText = msg.text || msg.caption || "";
   const ownMedia = extractMediaInfo(msg);
@@ -2611,10 +3001,14 @@ async function handleUpdate(update, env) {
         await tgSendSafe(env, chatId, `Лимит длины ответа этого чата: ${v} токенов.`, msg.message_id);
         return;
       }
-	  
       if (cmd === "customapi" || cmd === "api") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Настраивать Custom API может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
         if (!arg) {
+
           const cur = await getCustomApiConfig(env, chatId);
           await tgSendSafe(
             env,
@@ -2638,11 +3032,11 @@ async function handleUpdate(update, env) {
         }
         const targetKey = isGlobal ? "custom_api:global" : `custom_api:${chatId}`;
         await env.CHAT_KV.put(targetKey, JSON.stringify({ url: rawUrl, key: rawKey }));
+        await tgApi(env, "deleteMessage", { chat_id: chatId, message_id: msg.message_id }).catch(() => {});
         await tgSendSafe(
           env,
           chatId,
-          `Кастомный API сохранён (${isGlobal ? "глобально" : "для этого чата"}): ${rawUrl}\nТеперь можно выбрать любую модель этого провайдера: /model custom:имя_модели`,
-          msg.message_id
+          `Кастомный API сохранён (${isGlobal ? "глобально" : "для этого чата"}): ${rawUrl}\nСообщение с ключом удалено из чата для безопасности.\nВыбрать модель: /model custom:имя_модели`
         );
         return;
       }
@@ -2651,22 +3045,42 @@ async function handleUpdate(update, env) {
         // Готовый список команд для вставки в @BotFather -> /setcommands
         const botFatherCommands = [
           "model - Выбрать модель (cf:, custom:, local:, Google, OpenRouter)",
+          "videomodel - Задать отдельную модель для видео, кружков и GIF",
+          "audiomodel - Задать отдельную модель для голосовых и аудио",
+          "imagemodel - Задать отдельную модель для фото и картинок",
           "customapi - Подключить любой OpenAI-совместимый API и ключ",
           "localurl - Задать URL локального туннеля",
+          "localtimeout - Настроить таймаут локальной модели",
           "prompt - Задать системный промпт чата",
           "reprompt - Заменить промпт и очистить память",
           "memory - Статус памяти, модели и настроек чата",
           "budget - Лимит токенов активного окна",
           "maxtokens - Лимит длины ответа",
+          "mute - Замутить бота (на время или perm навсегда)",
+          "unmute - Размутить бота",
+          "muteadmin - Назначить модератора мута и архивов (владелец)",
+          "name - Задать имена персонажа для отклика в группе",
+          "auto - Настроить шанс самостоятельных реакций в группе",
+          "who - Список запомненных участников чата",
           "skills - Список навыков чата",
-          "save - Сохранить слепок памяти",
-          "load - Загрузить слепок памяти",
-          "rag - Поиск по архивам чата",
-          "ask - Разовый ответ без роли",
-          "tldr - Краткий пересказ ссылки или текста",
+          "addskill - Добавить новый навык (Название | Правило)",
+          "delskill - Удалить навык из памяти чата",
+          "selfedit - Включить или выключить самообучение бота",
+          "save - Сохранить слепок памяти и настроек",
+          "saves - Список сохранённых слепков памяти",
+          "load - Загрузить слепок памяти (владелец / модератор)",
+          "delsave - Удалить слепок памяти (владелец / модератор)",
+          "rag - Поиск по архивам и холодной истории чата",
+          "ask - Разовый ответ чистого ИИ без роли",
+          "search - Принудительный веб-поиск в интернете",
+          "tldr - Краткий пересказ ссылки, видео или текста",
           "raw - Временный чистый режим без промпта",
-          "clear - Очистить активную память чата",
-          "reset - Полный сброс настроек чата",
+          "undo - Забыть последнее сообщение и ответ",
+          "clear - Очистить память и авто-RAG (владелец / модератор)",
+          "reset - Полный сброс чата (владелец / модератор)",
+          "sethelp - Изменить или скрыть текст справки /help",
+          "father - Получить список команд для @BotFather",
+          "cancel - Отменить текущее ожидание ввода",
           "help - Справка по возможностям",
         ].join("\n");
         await tgSendSafe(
@@ -2727,14 +3141,60 @@ async function handleUpdate(update, env) {
         await tgSendSafe(env, chatId, `Таймаут локальной модели: ${sec} сек.`, msg.message_id);
         return;
       }
+      if (cmd === "muteadmin") {
+        if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        if (!(await isTgChatOwner(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Назначать ответственного за мут может только владелец группы.", msg.message_id);
+          return;
+        }
+        const low = arg.toLowerCase();
+        if (low === "off" || low === "reset" || low === "del") {
+          await env.CHAT_KV.delete(`mute_admin:${chatId}`);
+          await tgSendSafe(env, chatId, "Ограничение снято: теперь мутить и размучивать бота могут все.", msg.message_id);
+          return;
+        }
+        const replyUser = msg.reply_to_message?.from;
+        if (replyUser && !replyUser.is_bot) {
+          await env.CHAT_KV.put(`mute_admin:${chatId}`, String(replyUser.id));
+          await tgSendSafe(env, chatId, `Ответственный за мут назначен: ${formatSenderLabel(replyUser)}`, msg.message_id);
+          return;
+        }
+        if (/^\d+$/.test(arg)) {
+          await env.CHAT_KV.put(`mute_admin:${chatId}`, arg);
+          await tgSendSafe(env, chatId, `Ответственный за мут назначен (id:${arg}).`, msg.message_id);
+          return;
+        }
+        const curAdmin = await env.CHAT_KV.get(`mute_admin:${chatId}`);
+        await tgSendSafe(
+          env,
+          chatId,
+          `Ответственный за мут: ${curAdmin ? `id:${curAdmin}` : "не назначен (доступно всем)"}.\n\nКак назначить:\n• Ответом на сообщение нужного человека: /muteadmin\n• По ID: /muteadmin 123456789\n• Сбросить: /muteadmin off`,
+          msg.message_id
+        );
+        return;
+      }
       if (cmd === "unmute") {
-        if (env.CHAT_KV) await env.CHAT_KV.delete(`mute:${chatId}`);
+        if (env.CHAT_KV) {
+          const curMute = await env.CHAT_KV.get(`mute:${chatId}`);
+          if (curMute === "perm" && !(await canManageMute(env, chatId, userId))) {
+            await tgSendSafe(env, chatId, "Снять вечный мут может только владелец или назначенный человек.", msg.message_id);
+            return;
+          }
+          await env.CHAT_KV.delete(`mute:${chatId}`);
+        }
         await tgSendSafe(env, chatId, "Мут снят — снова на связи.", msg.message_id);
         return;
       }
       if (cmd === "mute") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
         const parsed = parseMuteArg(arg);
+        const curMute = await env.CHAT_KV.get(`mute:${chatId}`);
+        if (parsed?.permanent || ((parsed?.action === "unmute" || parsed?.action === "mute") && curMute === "perm")) {
+          if (!(await canManageMute(env, chatId, userId))) {
+            await tgSendSafe(env, chatId, "Вечный мут и управление им доступны только владельцу или назначенному человеку.", msg.message_id);
+            return;
+          }
+        }
         if (!parsed) {
           await tgSendSafe(env, chatId, "На сколько замутить бота в этом чате?", msg.message_id, {
             reply_markup: {
@@ -2841,6 +3301,10 @@ async function handleUpdate(update, env) {
       }
       if (cmd === "load") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Загружать архивы может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
         const idx = await getSavesIndex(env, chatId);
         if (idx.length === 0) { await tgSendSafe(env, chatId, "В этом чате пока нет сохранений.", msg.message_id); return; }
         if (!arg) {
@@ -2853,17 +3317,16 @@ async function handleUpdate(update, env) {
         const rawSnap = await env.CHAT_KV.get(`save:${chatId}:${target.id}`);
         if (!rawSnap) { await tgSendSafe(env, chatId, "Данные этого сохранения повреждены или удалены.", msg.message_id); return; }
         const snap = JSON.parse(rawSnap);
-        await saveChatSnapshot(env, chatId, "Авто-слепок перед загрузкой");
-        await env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history || []), { expirationTtl: CONFIG.TTL_HISTORY });
-        if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: CONFIG.TTL_SUMMARY });
-        else await env.CHAT_KV.delete(`summary:${chatId}`);
-        if (snap.prompt) await env.CHAT_KV.put(`prompt:${chatId}`, snap.prompt);
-        if (Array.isArray(snap.skills)) await saveChatSkills(env, chatId, snap.skills);
-        await tgSendSafe(env, chatId, `Загружен архив от ${snap.dateStr} ${snap.timeStr} — «${snap.title}» (${(snap.history || []).length} сообщ.).`, msg.message_id);
+        await restoreChatSnapshot(env, chatId, snap);
+        await tgSendSafe(env, chatId, `Загружен архив от ${snap.dateStr} ${snap.timeStr} — «${snap.title}» (${(snap.history || []).length} сообщ. + настройки чата).`, msg.message_id);
         return;
       }
       if (cmd === "delsave") {
         if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Удалять архивы может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
         const idx = await getSavesIndex(env, chatId);
         if (idx.length === 0) { await tgSendSafe(env, chatId, "В этом чате нет сохранений.", msg.message_id); return; }
         if (!arg) {
@@ -3029,6 +3492,10 @@ async function handleUpdate(update, env) {
         return;
       }
       if (cmd === "clear") {
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Очищать память чата может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
         if (env.CHAT_KV) {
           await env.CHAT_KV.delete(`history:${chatId}`);
           await env.CHAT_KV.delete(`summary:${chatId}`);
@@ -3039,6 +3506,10 @@ async function handleUpdate(update, env) {
         return;
       }
       if (cmd === "reset" || cmd === "wipe") {
+        if (!(await canManageMute(env, chatId, userId))) {
+          await tgSendSafe(env, chatId, "Выполнять полный сброс чата может только владелец или назначенный модератор.", msg.message_id);
+          return;
+        }
         if (env.CHAT_KV) {
           await Promise.all([
             env.CHAT_KV.delete(`history:${chatId}`),
@@ -3053,6 +3524,9 @@ async function handleUpdate(update, env) {
             env.CHAT_KV.delete(`mute:${chatId}`),
             env.CHAT_KV.delete(`budget:${chatId}`),
             env.CHAT_KV.delete(`maxout:${chatId}`),
+            env.CHAT_KV.delete(`audio_model:${chatId}`),
+            env.CHAT_KV.delete(`video_model:${chatId}`),
+            env.CHAT_KV.delete(`image_model:${chatId}`),
           ]);
         }
         await tgSendSafe(env, chatId, "Полный сброс чата выполнен (ручные архивы /saves и ростер /who не тронуты).", msg.message_id);
@@ -3149,14 +3623,21 @@ async function handleUpdate(update, env) {
         let rosterCount = 0;
         try { if (rawRoster) rosterCount = Object.keys(JSON.parse(rawRoster)).length; } catch {}
         const { usedTokens } = fitHistoryToBudget(hist, chatTokenBudget);
-        const audioCfg = (env.AUDIO_MODEL || "").trim() || "не задана";
-        const videoCfg = (env.VIDEO_MODEL || "").trim() || "авто / по API";
+        const [kvAudio, kvVideo, kvImage] = await Promise.all([
+          env.CHAT_KV.get(`audio_model:${chatId}`),
+          env.CHAT_KV.get(`video_model:${chatId}`),
+          env.CHAT_KV.get(`image_model:${chatId}`),
+        ]);
+        const audioCfg = (kvAudio || env.AUDIO_MODEL || "").trim() || "по /model";
+        const videoCfg = (kvVideo || env.VIDEO_MODEL || "").trim() || "по /model";
+        const imageCfg = (kvImage || env.IMAGE_MODEL || "").trim() || "по /model";
         await tgSendSafe(
           env,
           chatId,
-          `Чат: ${isPrivate ? "Личные сообщения (ЛС)" : `Группа (${chatId})`}\nАктивный API: ${activeProvider}\nМодель: ${selectedModel}\nМедиа (env): аудио → ${audioCfg} | видео → ${videoCfg}\nРежим /raw: ${rawModeVal === "on" ? "ВКЛ (без промпта)" : "выкл (персонаж)"}\nМут: ${isMutedNow ? (muteVal === "perm" ? "да (навсегда, /unmute — снять)" : `да (ещё ${formatDurationHuman(Number(muteVal) - Date.now())})`) : "нет"}\nИмена (/name): ${triggerNames.length > 0 ? triggerNames.join(", ") : "не заданы"} | Ростер (/who): ${rosterCount}\nНавыки (/skills): ${skills.length} шт. | Архивы (/saves): ${savesIdx.length} шт. | Авто-RAG: ${autoRagCount} блоков\nАвтореакции (/auto): ${autoChance > 0 ? `${autoChance}%` : "выкл"}\nАктивное окно (/budget): ${hist.length} сообщ. (~${usedTokens} / ${chatTokenBudget} токенов)\nЛимит ответа (/maxtokens): ${maxOutNow} токенов\n\nСжатая долгосрочная память:\n${summary}`,
+          `Чат: ${isPrivate ? "Личные сообщения (ЛС)" : `Группа (${chatId})`}\nАктивный API: ${activeProvider}\nМодель: ${selectedModel}\nМедиа: фото → ${imageCfg} | аудио → ${audioCfg} | видео → ${videoCfg}\nРежим /raw: ${rawModeVal === "on" ? "ВКЛ (без промпта)" : "выкл (персонаж)"}\nМут: ${isMutedNow ? (muteVal === "perm" ? "да (навсегда, /unmute — снять)" : `да (ещё ${formatDurationHuman(Number(muteVal) - Date.now())})`) : "нет"}\nИмена (/name): ${triggerNames.length > 0 ? triggerNames.join(", ") : "не заданы"} | Ростер (/who): ${rosterCount}\nНавыки (/skills): ${skills.length} шт. | Архивы (/saves): ${savesIdx.length} шт. | Авто-RAG: ${autoRagCount} блоков\nАвтореакции (/auto): ${autoChance > 0 ? `${autoChance}%` : "выкл"}\nАктивное окно (/budget): ${hist.length} сообщ. (~${usedTokens} / ${chatTokenBudget} токенов)\nЛимит ответа (/maxtokens): ${maxOutNow} токенов\n\nСжатая долгосрочная память:\n${summary}`,
           msg.message_id
         );
+
         return;
       }
       if (cmd === "prompt" || cmd === "promt" || cmd === "prompt!" || cmd === "reprompt") {
@@ -3168,6 +3649,61 @@ async function handleUpdate(update, env) {
           return;
         }
         await executePromptCommand(env, chatId, msg.message_id, arg, wipeMemoryToo);
+        return;
+      }
+      if (cmd === "videomodel" || cmd === "audiomodel" || cmd === "imagemodel") {
+        if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+        const mediaMap = {
+          videomodel: { kv: "video_model", envKey: "VIDEO_MODEL", label: "видео, кружков и GIF" },
+          audiomodel: { kv: "audio_model", envKey: "AUDIO_MODEL", label: "голосовых и аудио" },
+          imagemodel: { kv: "image_model", envKey: "IMAGE_MODEL", label: "фото и картинок" },
+        };
+        const meta = mediaMap[cmd];
+        if (!arg) {
+          const curKv = ((await env.CHAT_KV.get(`${meta.kv}:${chatId}`)) || "").trim();
+          const curEnv = (env[meta.envKey] || "").trim();
+          const status = curKv
+            ? `${curKv} (задана для этого чата)`
+            : curEnv
+            ? `${curEnv} (из env.${meta.envKey})`
+            : "по умолчанию (используется основная модель /model)";
+          const shortMap = { video_model: "v", audio_model: "a", image_model: "i" };
+          const sk = shortMap[meta.kv] || "v";
+          const customPresets = await fetchCustomApiPresets(env, chatId);
+          const presets = [...customPresets, ...(MEDIA_PRESET_MODELS[meta.kv] || [])];
+          if (curKv && !presets.some((p) => p.id === curKv) && `set_mm:${sk}:${curKv}`.length <= 64) {
+            presets.unshift({ label: `⚡ ${curKv}`, id: curKv });
+          }
+          const keyboard = presets.map((m) => [
+            {
+              text: m.id === curKv ? `✅ ${m.label}` : m.label,
+              callback_data: `set_mm:${sk}:${m.id}`,
+            },
+          ]);
+          keyboard.push([{ text: "🔄 Сбросить (по /model)", callback_data: `set_mm:${sk}:off` }]);
+          await tgSendSafe(
+            env,
+            chatId,
+            `Модель для ${meta.label}: ${status}\n\nВыбери кнопкой или впиши любую модель вручную:\n/${cmd} custom:имя_модели`,
+            msg.message_id,
+            { reply_markup: { inline_keyboard: keyboard } }
+          );
+          return;
+        }
+        const low = arg.toLowerCase();
+        if (low === "off" || low === "reset" || low === "del") {
+          await env.CHAT_KV.delete(`${meta.kv}:${chatId}`);
+          await tgSendSafe(env, chatId, `Отдельная модель для ${meta.label} сброшена.`, msg.message_id);
+          return;
+        }
+        const chosenMediaModel = arg.split(/\s+/)[0].trim();
+        await env.CHAT_KV.put(`${meta.kv}:${chatId}`, chosenMediaModel);
+        await tgSendSafe(
+          env,
+          chatId,
+          `Модель для ${meta.label} (только для этого чата): ${chosenMediaModel}\nAPI: ${getApiProviderLabel(env, chosenMediaModel)}`,
+          msg.message_id
+        );
         return;
       }
       if (cmd === "model") {
@@ -3350,7 +3886,14 @@ async function handleUpdate(update, env) {
   try {
     const targetMedia = isDirectCall ? (ownMedia || replyMedia) : null;
     const rawMedia = targetMedia ? await downloadTelegramMedia(env, targetMedia) : null;
-    const { model: effectiveModel, mediaForApi, contextNote } = resolveMediaExecution(env, selectedModel, rawMedia);
+    let { model: effectiveModel, mediaForApi, contextNote } = await resolveMediaExecution(env, selectedModel, rawMedia, chatId);
+    if (mediaForApi?.kind === "audio" && /(whisper|transcribe)/i.test(effectiveModel)) {
+      const transcript = await callLLM(env, effectiveModel, "", [{ role: "user", content: "Transcribe." }], mediaForApi, { chatId });
+      contextNote = [contextNote, `[Voice message transcript: "${transcript}"]`].filter(Boolean).join("\n");
+      history[history.length - 1].content += ` (расшифровка: "${transcript}")`;
+      effectiveModel = selectedModel;
+      mediaForApi = null;
+    }
     const { active: contextMessages } = fitHistoryToBudget(history, chatTokenBudget);
     const cleanMessagesForApi = contextMessages.map((m, idx) => {
       if (idx === contextMessages.length - 1) {
@@ -3365,7 +3908,54 @@ async function handleUpdate(update, env) {
         notifyFallback: isDirectCall,
       });
     } catch (firstErr) {
-      if (/input_token_count|context.*length|too many tokens|maximum context|prompt tokens limit/i.test(firstErr.message) && cleanMessagesForApi.length > CONFIG.COMPACT_RETRY_MIN_MESSAGES) {
+      if (mediaForApi) {
+        const fallbacks = await getMediaFallbackCandidates(env, chatId, mediaForApi.kind, effectiveModel);
+        let recovered = false;
+        const errorsLog = [firstErr.message];
+        for (const fbModel of fallbacks) {
+          try {
+            replyText = await callLLM(env, fbModel, fullSystemPrompt, cleanMessagesForApi, mediaForApi, {
+              chatId,
+              notifyFallback: isDirectCall,
+            });
+            recovered = true;
+            break;
+          } catch (fbErr) {
+            errorsLog.push(fbErr.message);
+          }
+        }
+        if (!recovered && mediaForApi.kind === "video") {
+          const audioFallbacks = await getMediaFallbackCandidates(env, chatId, "audio", "");
+          const asAudioMedia = { ...mediaForApi, kind: "audio", mimeType: "audio/mp4" };
+          for (const audModel of audioFallbacks) {
+            if (/whisper/i.test(audModel)) continue;
+            try {
+              const transcript = await callLLM(
+                env,
+                audModel,
+                "Transcribe the speech from this video accurately in its original language without extra comments.",
+                [{ role: "user", content: "Transcribe speech." }],
+                asAudioMedia,
+                { chatId }
+              );
+              const withTranscript = cleanMessagesForApi.map((m, i) =>
+                i === cleanMessagesForApi.length - 1
+                  ? { ...m, content: `${m.content}\n[Video audio transcript: "${transcript}"]` }
+                  : m
+              );
+              replyText = await callLLM(env, selectedModel, fullSystemPrompt, withTranscript, null, {
+                chatId,
+                notifyFallback: isDirectCall,
+              });
+              recovered = true;
+              break;
+            } catch (audErr) {
+              errorsLog.push(audErr.message);
+            }
+          }
+        }
+        if (!recovered) throw new Error(errorsLog.join(" → "));
+      } else if (/input_token_count|context.*length|too many tokens|maximum context|prompt tokens limit/i.test(firstErr.message) && cleanMessagesForApi.length > CONFIG.COMPACT_RETRY_MIN_MESSAGES) {
         const compactMessages = cleanMessagesForApi.slice(-CONFIG.COMPACT_RETRY_KEEP);
         replyText = await callLLM(env, effectiveModel, fullSystemPrompt, compactMessages, mediaForApi, {
           chatId,
@@ -3379,6 +3969,7 @@ async function handleUpdate(update, env) {
     isError = true;
     replyText = `Ошибка ${err.message}`;
   }
+
 
   if (isAutonomousTrigger && (isError || /\[SKIP\]/i.test(replyText.trim()))) {
     const { active } = fitHistoryToBudget(history, chatTokenBudget);
