@@ -140,11 +140,12 @@ const SEEN_UPDATES = new Set();
 const PRESET_MODELS = [
   { label: "Gemma 4 31B (Google AI Studio)", id: "gemma-4-31b-it" },
   { label: "Gemma 4 26B MoE (Google AI Studio)", id: "gemma-4-26b-a4b-it" },
-  { label: "Gemma 4 26B MoE (Cloudflare Free)", id: "cf:@cf/google/gemma-4-26b-a4b-it" },
   { label: "Qwen 3.8 27B (Cloudflare Free)", id: "cf:@cf/qwen/qwen3.8-27b" },
   { label: "DeepSeek V4.1 Flash (Cloudflare Free)", id: "cf:@cf/deepseek-ai/deepseek-v4.1-flash-1017" },
   { label: "Gemma 4 31B (OpenRouter Free)", id: "google/gemma-4-31b-it:free" },
   { label: "Gemma 4 26B MoE (OpenRouter Free)", id: "google/gemma-4-26b-a4b-it:free" },
+  { label: "💸Auto Router (OpenRouter)", id: "openrouter/auto" },
+  { label: "🎲Auto Router (OpenRouter Free)", id: "openrouter/free" },
   { label: "🖥 Local LLM (Туннель + облачный фолбэк)", id: "local:default" },
 ];
 
@@ -153,6 +154,8 @@ const MEDIA_PRESET_MODELS = {
     { label: "Gemma 4 31B (Google AI Studio)", id: "gemma-4-31b-it" },
     { label: "Gemma 4 26B MoE (Google AI Studio)", id: "gemma-4-26b-a4b-it" },
     { label: "Gemini 4 Hydrogen (Google AI Studio)", id: "gemini-4-hydrogen" },
+	{ label: "💸Auto Router (OpenRouter)", id: "openrouter/auto" },
+	{ label: "🎲Auto Router (OpenRouter Free)", id: "openrouter/free" },
     { label: "🖥 Local LLM (локальный туннель)", id: "local:default" },
   ],
   audio_model: [
@@ -160,13 +163,16 @@ const MEDIA_PRESET_MODELS = {
     { label: "Gemini 4 Hydrogen (Google AI Studio)", id: "gemini-4-hydrogen" },
     { label: "Gemini 3.5 Flash Lite (Google AI Studio)", id: "gemini-3.5-flash-lite" },
     { label: "Whisper Large v3 Turbo (Cloudflare Free)", id: "cf:@cf/openai/whisper-large-v3-turbo" },
+	{ label: "💸Auto Router (OpenRouter)", id: "openrouter/auto" },
+	{ label: "🎲Auto Router (OpenRouter Free)", id: "openrouter/free" },
     { label: "🖥 Local LLM (локальный туннель)", id: "local:default" },
   ],
   image_model: [
     { label: "Gemma 4 31B (Google AI Studio)", id: "gemma-4-31b-it" },
-    { label: "Gemma 4 26B MoE (Cloudflare Free)", id: "cf:@cf/google/gemma-4-26b-a4b-it" },
     { label: "Qwen 3.8 27B (Cloudflare Free)", id: "cf:@cf/qwen/qwen3.8-27b" },
     { label: "Gemma 4 31B (OpenRouter Free)", id: "google/gemma-4-31b-it:free" },
+	{ label: "💸Auto Router (OpenRouter)", id: "openrouter/auto" },
+	{ label: "🎲Auto Router (OpenRouter Free)", id: "openrouter/free" },
     { label: "🖥 Local LLM (локальный туннель)", id: "local:default" },
   ],
 };
