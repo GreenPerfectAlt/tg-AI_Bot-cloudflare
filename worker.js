@@ -544,8 +544,10 @@ function prepareSafeTelegramHtml(text) {
   working = working.replace(/\*\*([^\n*](?:[^\n]*?[^\n*])?)\*\*/g, "<b>$1</b>");
   working = working.replace(/__([^\n_](?:[^\n]*?[^\n_])?)__/g, "<b>$1</b>");
   working = working.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, "$1<i>$2</i>");
+  working = working.replace(/(^|[^_\p{L}\p{N}])_([^\s_\n](?:[^_\n]*?[^\s_\n])?)_(?![_\p{L}\p{N}])/gu, "$1<i>$2</i>");
   working = working.replace(/~~([^~\n]+?)~~/g, "<s>$1</s>");
   working = working.replace(/\|\|([^|\n]+?)\|\|/g, "<tg-spoiler>$1</tg-spoiler>");
+
 
   // 5) Возвращаем защищённые токены
   for (let i = tokens.length - 1; i >= 0; i--) {
@@ -1845,15 +1847,15 @@ async function runScheduledNightlyBackup(env) {
         checked++;
         continue;
       }
-      // saveChatSnapshot (с prefetched) + запись fingerprint + возможная очистка ≈ 18 KV-операций
-      if (ops + 18 > maxOps) break;
+      // saveChatSnapshot (с prefetched) + запись fingerprint + возможная очистка ≈ 19 KV-операций
+      if (ops + 19 > maxOps) break;
       const autoLabel = buildAutoSaveLabel(hist, rawSummary || "");
       const cronTitle = autoLabel ? `Ночной · ${autoLabel}` : `Автобэкап ${nowInfo.dateStr}`;
       const saved = await saveChatSnapshot(env, chatId, cronTitle, {
         kind: "auto_cron",
         prefetched: { rawHist, summary: rawSummary },
       });
-      ops += 17;
+      ops += 18;
       if (saved && !saved.error) {
         await env.CHAT_KV.put(`last_autobackup_fp:${chatId}`, fingerprint, { expirationTtl: CONFIG.TTL_AUTOBACKUP_FP });
         ops += 1;
@@ -3288,7 +3290,10 @@ const customRef = parseCustomModelRef(cleanModel);
               : (hasValidGoogleKey(env) ? CONFIG.DEFAULT_AUDIO_MODEL_GOOGLE : CONFIG.DEFAULT_AUDIO_MODEL_OPENROUTER))
           : cloudFallbackModel;
         try {
-          const { model: fbModel, mediaForApi, contextNote } = await resolveMediaExecution(env, rawTarget, mediaData, options.chatId);
+          const { model: fbModel, mediaForApi, contextNote } = await resolveMediaExecution(env, rawTarget, mediaData, options.chatId, { ignoreConfigured: true });
+          if (/^(cf|local|custom(?:@[a-z0-9_-]+)?):/i.test(fbModel)) {
+            throw new Error(`Нет облачного фолбэка для ${fbModel}`);
+          }
           const fbMessages = contextNote
             ? messages.map((m, i) => (i === messages.length - 1 ? { ...m, content: `${m.content}\n${contextNote}` } : m))
             : messages;
@@ -3729,7 +3734,7 @@ async function saveChatSnapshot(env, chatId, titleArg, options = {}) {
   }
 
   const pref = opts.prefetched || {};
-  const [rawHist, summary, prompt, skills, muteAdmin, names, model, videoModel, audioModel, imageModel, budget, maxout, auto, selfedit] = await Promise.all([
+  const [rawHist, summary, prompt, skills, muteAdmin, names, model, videoModel, audioModel, imageModel, budget, maxout, auto, selfedit, think] = await Promise.all([
     pref.rawHist !== undefined ? Promise.resolve(pref.rawHist) : env.CHAT_KV.get(`history:${chatId}`),
     pref.summary !== undefined ? Promise.resolve(pref.summary) : env.CHAT_KV.get(`summary:${chatId}`),
     env.CHAT_KV.get(`prompt:${chatId}`),
@@ -3744,6 +3749,7 @@ async function saveChatSnapshot(env, chatId, titleArg, options = {}) {
     env.CHAT_KV.get(`maxout:${chatId}`),
     env.CHAT_KV.get(`auto:${chatId}`),
     env.CHAT_KV.get(`selfedit:${chatId}`),
+    env.CHAT_KV.get(`think:${chatId}`),
   ]);
 
 
@@ -3780,7 +3786,9 @@ async function saveChatSnapshot(env, chatId, titleArg, options = {}) {
     maxout: maxout || "",
     auto: auto || "",
     selfedit: selfedit || "",
+    think: think || "",
   };
+
 
   await env.CHAT_KV.put(`save:${chatId}:${slotId}`, JSON.stringify(payload));
   idx.push({
@@ -3837,8 +3845,10 @@ async function restoreChatSnapshot(env, chatId, snap) {
       kind: "auto_preload",
       sourceSlotId: snap.id || null,
     });
-    if (!backup || backup.error === "all_pinned") {
-      backupWarn = "\n⚠️ Страховочный слепок не создан (все 20 слотов закреплены 📌).";
+    if (!backup) {
+      backupWarn = `\n⚠️ Страховочный слепок не создан (все ${CONFIG.MAX_SAVES_PER_CHAT} слотов заняты ручными или закреплёнными 📌).`;
+    } else if (backup.error === "all_pinned") {
+      backupWarn = `\n⚠️ Страховочный слепок не создан (все ${CONFIG.MAX_SAVES_PER_CHAT} слотов закреплены 📌).`;
     }
   }
 
@@ -3846,6 +3856,7 @@ async function restoreChatSnapshot(env, chatId, snap) {
     env.CHAT_KV.put(`history:${chatId}`, JSON.stringify(snap.history), { expirationTtl: CONFIG.TTL_HISTORY }),
     env.CHAT_KV.delete(`rawmode:${chatId}`),
     env.CHAT_KV.delete(`raw_history:${chatId}`),
+    env.CHAT_KV.delete(`auto_rag:${chatId}`),
   ]);
   if (snap.summary) await env.CHAT_KV.put(`summary:${chatId}`, snap.summary, { expirationTtl: CONFIG.TTL_SUMMARY });
   else await env.CHAT_KV.delete(`summary:${chatId}`);
@@ -3864,6 +3875,7 @@ async function restoreChatSnapshot(env, chatId, snap) {
     ["maxout", snap.maxout],
     ["auto", snap.auto],
     ["selfedit", snap.selfedit],
+    ["think", snap.think],
   ];
   for (const [prefix, val] of kvFields) {
     if (val) await env.CHAT_KV.put(`${prefix}:${chatId}`, String(val));
@@ -5488,7 +5500,7 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
     await tgSendSafe(
       env,
       chatId,
-      await buildApisStatusReport(env, chatId, { mode }),
+      await buildApisStatusReport(env, chatId, { mode, isOwner: isBotOwner(env, userId) }),
       msg.message_id,
       { reply_markup: { inline_keyboard: getApisKeyboard() } }
     );
@@ -5522,7 +5534,7 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
       await tgSendSafe(
         env,
         chatId,
-        await buildApisStatusReport(env, chatId),
+        await buildApisStatusReport(env, chatId, { isOwner: isBotOwner(env, userId) }),
         msg.message_id,
         { reply_markup: { inline_keyboard: getApisKeyboard() } }
       );
@@ -5719,10 +5731,6 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
       );
       return;
     }
-    if (!(await canManageMute(env, chatId, userId))) {
-      await tgSendSafe(env, chatId, "Менять URL туннеля может только владелец или назначенный модератор.", msg.message_id);
-      return;
-    }
     await executeLocalUrlCommand(env, chatId, msg.message_id, arg);
     return;
   }
@@ -5765,13 +5773,15 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
     await tgSendSafe(env, chatId, `Таймаут локальной модели для этого чата установлен: ${sec} сек.`, msg.message_id);
     return;
   }
-
   if (cmd === "save") {
     if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
+    if (!(await canManageMute(env, chatId, userId))) {
+      await tgSendSafe(env, chatId, "Сохранять архивы может только владелец или назначенный модератор.", msg.message_id);
+      return;
+    }
     const saved = await saveChatSnapshot(env, chatId, arg, {
       kind: "manual",
       author: formatShortAuthor(msg.from),
-      model: selectedModel,
     });
     if (saved?.error === "all_pinned") {
       await tgSendSafe(env, chatId, `Все ${CONFIG.MAX_SAVES_PER_CHAT} слотов закреплены 📌. Сначала открепи один командой \`/pinsave N\` или удали через /delsave.`, msg.message_id);
@@ -5779,7 +5789,9 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
     }
     const details = [`${saved.msgCount} сообщ.`];
     if (saved.author) details.push(saved.author);
-    if (saved.model) details.push(formatShortModel(saved.model));
+    const displayModel = saved.model || selectedModel;
+    if (displayModel) details.push(formatShortModel(displayModel));
+
     await tgSendSafe(
       env,
       chatId,
@@ -6016,17 +6028,28 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
   if (cmd === "selfedit") {
     if (!env.CHAT_KV) { await tgSendSafe(env, chatId, "База CHAT_KV не привязана.", msg.message_id); return; }
     if (!arg) {
-      const cur = (await env.CHAT_KV.get(`selfedit:${chatId}`)) !== "off";
+      const [rawMode, customPrompt] = await Promise.all([
+        env.CHAT_KV.get(`selfedit:${chatId}`),
+        env.CHAT_KV.get(`prompt:${chatId}`),
+      ]);
+      const hasPersona = Boolean((customPrompt && customPrompt.trim()) || (env.SYSTEM_PROMPT && env.SYSTEM_PROMPT.trim()));
+      const status =
+        rawMode === "off"
+          ? "ВЫКЛЮЧЕНО"
+          : rawMode === "on"
+          ? "ВКЛЮЧЕНО (принудительно)"
+          : `АВТО (сейчас ${hasPersona ? "активно — задан промпт" : "выкл — нет кастомного промпта"})`;
       await tgSendSafe(
         env,
         chatId,
-        `Самообучение и правка промпта ботом: ${cur ? "ВКЛЮЧЕНО" : "выключено"}.`,
+        `Самообучение и правка промпта ботом: ${status}.`,
         msg.message_id,
         {
           reply_markup: {
             inline_keyboard: [[
               { text: "Включить", callback_data: "set_selfedit:on" },
               { text: "Выключить", callback_data: "set_selfedit:off" },
+              { text: "Авто", callback_data: "set_selfedit:auto" },
             ]],
           },
         }
@@ -6041,9 +6064,14 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
     if (low === "off" || low === "0" || low === "выкл") {
       await env.CHAT_KV.put(`selfedit:${chatId}`, "off");
       await tgSendSafe(env, chatId, "Саморедактирование навыков и промпта ботом отключено.", msg.message_id);
-    } else {
+    } else if (low === "on" || low === "1" || low === "вкл") {
+      await env.CHAT_KV.put(`selfedit:${chatId}`, "on");
+      await tgSendSafe(env, chatId, "Саморедактирование навыков и промпта ботом включено (принудительно).", msg.message_id);
+    } else if (low === "auto" || low === "авто" || low === "reset" || low === "default") {
       await env.CHAT_KV.delete(`selfedit:${chatId}`);
-      await tgSendSafe(env, chatId, "Саморедактирование навыков и промпта ботом включено.", msg.message_id);
+      await tgSendSafe(env, chatId, "Саморедактирование переведено в авто-режим: активно только с кастомным промптом.", msg.message_id);
+    } else {
+      await tgSendSafe(env, chatId, "Используй: `/selfedit on`, `/selfedit off`, `/selfedit auto` (или без аргумента для кнопок).", msg.message_id);
     }
     return;
   }
@@ -6358,7 +6386,7 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
       `Память: ${hist.length} сообщ. (~${usedTokens}/${budget} токенов) | макс. ответ: ${maxOut}`,
       `Сводка: ${summary ? `${summary.length} симв.` : "пусто"} | Авто-RAG: ${ragCount} блоков (${vecCount} с векторами)`,
       `Архивы /saves: ${savesIdx.length}/${CONFIG.MAX_SAVES_PER_CHAT} | Навыки /skills: ${skills.length}/${CONFIG.MAX_SKILLS_PER_CHAT}`,
-      `Режим /raw: ${rawMode === "on" ? "ВКЛ (чистый)" : "выкл"} | Самообучение: ${selfEditRaw === "off" ? "выкл" : "вкл"}`,
+      `Режим /raw: ${rawMode === "on" ? "ВКЛ (чистый)" : "выкл"} | Самообучение: ${selfEditRaw === "off" ? "выкл" : selfEditRaw === "on" ? "вкл (принуд.)" : ((customPrompt && customPrompt.trim()) || (env.SYSTEM_PROMPT && env.SYSTEM_PROMPT.trim()) ? "авто (вкл)" : "авто (выкл)")}`,
       `Автореакции: ${parseAutoChance(autoVal)}% | Имена: ${namesVal || "не заданы"}`,
       `Мут: ${muteStatus} | Модератор: ${muteAdmin ? `id:${muteAdmin}` : "только владелец"}`,
       `Системный промпт: ${customPrompt ? `${customPrompt.length} симв. (свой)` : "стандартный"}`,
@@ -6376,6 +6404,7 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
       "search - Принудительный веб-поиск в интернете",
       "tldr - Краткий пересказ ссылки YouTube, статьи или реплая",
       "raw - Временный чистый режим без промпта персонажа",
+      "think - Режим рассуждений модели (on, off, auto) для Custom API",
       "model - Выбрать основную нейросеть для чата",
       "videomodel - Выбрать отдельную модель для видео и GIF",
       "audiomodel - Выбрать отдельную модель для голосовых и аудио",
@@ -6500,7 +6529,8 @@ if (cmd === "apis" || cmd === "quota" || cmd === "keys") {
     ? "You are a helpful, direct, smart AI assistant. Answer clearly in the user's language without roleplay."
     : rawCustomPrompt || env.SYSTEM_PROMPT || "You are a helpful, friendly, and sharp AI assistant in Telegram. Reply in the user's language.";
   const hasCustomPersona = !isRawMode && Boolean((rawCustomPrompt && rawCustomPrompt.trim()) || (env.SYSTEM_PROMPT && env.SYSTEM_PROMPT.trim()));
-  const selfEditEnabled = !isRawMode && rawSelfEdit !== "off";
+  const selfEditEnabled = !isRawMode && !isAutonomous && (rawSelfEdit === "on" || (rawSelfEdit !== "off" && hasCustomPersona));
+
   const identityBoundary = !isRawMode
     ? `Identity boundary: You are the bot replying to the user(s). Never adopt any name, @username, or personal details from message prefixes like [Name (@username | id:...)] or from [Known chat members ...] as your own identity. Do not invent a human name, age, or city if no character persona is defined above; the reference clock timezone is NOT where you live.`
     : "";
