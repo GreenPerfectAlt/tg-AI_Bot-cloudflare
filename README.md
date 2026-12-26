@@ -1,5 +1,7 @@
 # tg-AI_Bot-cloudflare
 
+<img width="942" height="710" alt="100247f31b6685391f56029ef436d2b0" src="https://github.com/user-attachments/assets/add3c385-874c-4c6c-9091-2d655e100d19" />
+
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES2022-F7DF1E?logo=javascript&logoColor=black)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
@@ -221,5 +223,3 @@ Commands supporting two-step input (`/ask`, `/search`, `/tldr`, `/prompt`, `/rep
 ## License
 
 Released under the [MIT License](LICENSE) by **GreenPerfectAlt**.
-
-<img width="942" height="710" alt="100247f31b6685391f56029ef436d2b0" src="https://github.com/user-attachments/assets/add3c385-874c-4c6c-9091-2d655e100d19" />
